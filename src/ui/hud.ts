@@ -167,14 +167,14 @@ export class ExplorerHud {
           <!-- Sample Repo Quick Chips -->
           <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs">
             <span class="text-[#71717A] mr-1">Try a sample repo</span>
-            <button data-sample-repo="three.js" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
-              three.js
+            <button data-sample-repo="kanapath" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
+              kanapath
             </button>
-            <button data-sample-repo="express" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
-              express
+            <button data-sample-repo="vibeclean" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
+              vibeclean
             </button>
-            <button data-sample-repo="syllabus-explainer" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
-              syllabus-explainer
+            <button data-sample-repo="localeiq" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
+              localeiq
             </button>
           </div>
         </div>
@@ -194,7 +194,7 @@ export class ExplorerHud {
               <path d="M19 12H5"></path>
               <path d="m12 19-7-7 7-7"></path>
             </svg>
-            <span id="breadcrumb-repo" class="font-mono-code font-medium text-[#F4F4F5]">three.js</span>
+            <span id="breadcrumb-repo" class="font-mono-code font-medium text-[#F4F4F5]">kanapath</span>
           </button>
           <span class="text-[#52525B] px-0.5" aria-hidden="true">/</span>
           <span id="breadcrumb-branch" class="font-mono-code text-[#A1A1AA]">main</span>

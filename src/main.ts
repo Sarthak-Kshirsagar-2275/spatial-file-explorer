@@ -23,7 +23,7 @@ function bootstrap(): void {
   appRoot.appendChild(canvasHost);
   appRoot.appendChild(hudHost);
 
-  const store = new AppStore('three.js');
+  const store = new AppStore('kanapath');
   let hud: ExplorerHud;
 
   const sceneEngine = new ConstellationScene(canvasHost, {
@@ -90,7 +90,7 @@ function bootstrap(): void {
 
   hud = new ExplorerHud(hudHost, store.getDataset(), store.getState(), {
     onSelectSampleRepo: (repoId) => {
-      const ds = SAMPLE_REPOS[repoId] || SAMPLE_REPOS['three.js'];
+      const ds = SAMPLE_REPOS[repoId] || SAMPLE_REPOS['kanapath'];
       enterExplorerWithDataset(ds);
     },
     onSubmitGithubUrl: (rawInput) =>

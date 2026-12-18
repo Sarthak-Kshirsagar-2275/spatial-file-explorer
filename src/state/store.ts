@@ -8,8 +8,8 @@ export class AppStore {
   private dataset: RepoDataset;
   private listeners = new Set<StoreListener>();
 
-  constructor(initialRepoId = 'three.js') {
-    const initialDataset = SAMPLE_REPOS[initialRepoId] || SAMPLE_REPOS['three.js'];
+  constructor(initialRepoId = 'kanapath') {
+    const initialDataset = SAMPLE_REPOS[initialRepoId] || SAMPLE_REPOS['kanapath'];
     this.dataset = initialDataset;
     this.state = {
       viewMode: 'landing',

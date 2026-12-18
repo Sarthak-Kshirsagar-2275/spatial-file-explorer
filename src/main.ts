@@ -1,11 +1,12 @@
 import './index.css';
-import { AppState, PopoverKind, RepoDataset } from './types.ts';
+import { PopoverKind, RepoDataset } from './types.ts';
 import {
   SAMPLE_REPOS,
   buildCustomRepoDataset,
   extractRepoNameFromInput,
 } from './data/datasets.ts';
 import { ConstellationScene } from './engine/constellationScene.ts';
+import { AppStore } from './state/store.ts';
 import { ExplorerHud } from './ui/hud.ts';
 
 function bootstrap(): void {
@@ -20,25 +21,12 @@ function bootstrap(): void {
   appRoot.appendChild(canvasHost);
   appRoot.appendChild(hudHost);
 
-  let currentDataset: RepoDataset = SAMPLE_REPOS['three.js'];
-
-  const state: AppState = {
-    viewMode: 'landing',
-    activeRepoId: 'three.js',
-    breadcrumbRepoName: 'three.js',
-    selectedNodeId: null,
-    hoveredNodeId: null,
-    isSearchOpen: false,
-    openPopover: 'none',
-    nodeScale: 1.0,
-    edgeOpacity: 0.24,
-  };
-
+  const store = new AppStore('three.js');
   let hud: ExplorerHud;
 
   const sceneEngine = new ConstellationScene(canvasHost, {
     onHoverNode: (nodeId, clientX, clientY) => {
-      state.hoveredNodeId = nodeId;
+      store.setHoveredNode(nodeId);
       hud.updateTooltip(nodeId, clientX, clientY);
     },
     onSelectNode: (nodeId) => {
@@ -53,84 +41,84 @@ function bootstrap(): void {
   });
 
   function selectNode(nodeId: string | null, shouldFly = true): void {
-    state.selectedNodeId = nodeId;
-    state.openPopover = 'none';
+    store.setSelectedNode(nodeId);
     sceneEngine.setSelectedNode(nodeId, shouldFly);
-    hud.syncState(state, currentDataset);
   }
 
   function enterExplorerWithDataset(dataset: RepoDataset): void {
-    currentDataset = dataset;
-    state.activeRepoId = dataset.id;
-    state.breadcrumbRepoName = dataset.label;
-    state.viewMode = 'explorer';
-    state.selectedNodeId = null;
-    state.hoveredNodeId = null;
-    state.isSearchOpen = false;
-    state.openPopover = 'none';
-
-    sceneEngine.loadDataset(currentDataset);
+    sceneEngine.loadDataset(dataset);
     sceneEngine.setViewMode('explorer');
-    hud.syncState(state, currentDataset);
+    store.enterExplorer(dataset);
   }
 
-  hud = new ExplorerHud(hudHost, currentDataset, state, {
+  hud = new ExplorerHud(hudHost, store.getDataset(), store.getState(), {
     onSelectSampleRepo: (repoId) => {
       const ds = SAMPLE_REPOS[repoId] || SAMPLE_REPOS['three.js'];
       enterExplorerWithDataset(ds);
     },
-    onSubmitCustomRepo: (rawInput, droppedPaths) => {
-      const repoName = extractRepoNameFromInput(rawInput);
-      const customDataset = buildCustomRepoDataset(repoName, droppedPaths);
-      enterExplorerWithDataset(customDataset);
+    onSubmitGithubUrl: (rawInput) => {
+      const repoName = extractRepoNameFromInput(rawInput || 'custom-repo');
+      enterExplorerWithDataset(buildCustomRepoDataset(repoName));
+    },
+    onSelectLocalFolder: (files) => {
+      const firstRel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || files[0].name;
+      const rootFolder = firstRel.split('/')[0] || 'local-folder';
+      const paths = files.map((f) => (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
+      enterExplorerWithDataset(buildCustomRepoDataset(rootFolder, paths));
+    },
+    onDropLocalItems: (dataTransfer) => {
+      const files = Array.from(dataTransfer.files || []);
+      if (files.length === 0) return;
+      const names = files.map((f) => f.name);
+      const label = names.length === 1 ? names[0].replace(/\.[^.]+$/, '') : 'dropped-workspace';
+      enterExplorerWithDataset(buildCustomRepoDataset(label, names));
+    },
+    onClearIngestionError: () => {
+      if (store.getState().ingestionError) {
+        store.setIngestionStatus(false, null);
+      }
     },
     onReturnToLanding: () => {
-      state.viewMode = 'landing';
-      state.selectedNodeId = null;
-      state.hoveredNodeId = null;
-      state.isSearchOpen = false;
-      state.openPopover = 'none';
       sceneEngine.setViewMode('landing');
-      hud.syncState(state, currentDataset);
+      store.returnToLanding();
     },
     onSelectNode: (nodeId, shouldFly = true) => {
       selectNode(nodeId, shouldFly);
     },
     onResetView: () => {
-      state.openPopover = 'none';
-      if (state.selectedNodeId) {
-        state.selectedNodeId = null;
+      if (store.getState().selectedNodeId) {
         sceneEngine.setSelectedNode(null, false);
       }
       sceneEngine.resetView();
-      hud.syncState(state, currentDataset);
+      store.resetView();
     },
     onToggleSearch: (open) => {
-      if (state.viewMode !== 'explorer') return;
-      state.isSearchOpen = open;
-      if (open) state.openPopover = 'none';
-      hud.syncState(state, currentDataset);
+      store.setSearchOpen(open);
     },
     onTogglePopover: (kind: PopoverKind) => {
-      state.openPopover = kind;
-      hud.syncState(state, currentDataset);
+      store.setPopover(kind);
     },
     onChangeNodeScale: (scale) => {
-      state.nodeScale = scale;
+      store.setNodeScale(scale);
       sceneEngine.setNodeScale(scale);
     },
     onChangeEdgeOpacity: (opacity) => {
-      state.edgeOpacity = opacity;
+      store.setEdgeOpacity(opacity);
       sceneEngine.setEdgeOpacity(opacity);
     },
   });
 
+  store.subscribe((nextState, nextDataset) => {
+    hud.syncState(nextState, nextDataset);
+  });
+
   // Load default drifting constellation in State A
-  sceneEngine.loadDataset(currentDataset);
+  sceneEngine.loadDataset(store.getDataset());
   sceneEngine.setViewMode('landing');
 
   // Global keyboard shortcuts (Cmd/Ctrl+K, R, and Stacked Escape Priority)
   window.addEventListener('keydown', (e) => {
+    const state = store.getState();
     const activeTag = (document.activeElement?.tagName || '').toLowerCase();
     const isTypingInInput = activeTag === 'input' || activeTag === 'textarea';
 
@@ -138,9 +126,7 @@ function bootstrap(): void {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       if (state.viewMode !== 'explorer') return;
       e.preventDefault();
-      state.isSearchOpen = !state.isSearchOpen;
-      if (state.isSearchOpen) state.openPopover = 'none';
-      hud.syncState(state, currentDataset);
+      store.setSearchOpen(!state.isSearchOpen);
       return;
     }
 
@@ -153,15 +139,13 @@ function bootstrap(): void {
 
       if (state.isSearchOpen) {
         e.preventDefault();
-        state.isSearchOpen = false;
-        hud.syncState(state, currentDataset);
+        store.setSearchOpen(false);
         return;
       }
 
       if (state.openPopover !== 'none') {
         e.preventDefault();
-        state.openPopover = 'none';
-        hud.syncState(state, currentDataset);
+        store.setPopover('none');
         return;
       }
 
@@ -177,13 +161,11 @@ function bootstrap(): void {
     if (!isTypingInInput && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'r') {
       if (state.viewMode !== 'explorer' || state.isSearchOpen) return;
       e.preventDefault();
-      state.openPopover = 'none';
       if (state.selectedNodeId) {
-        state.selectedNodeId = null;
         sceneEngine.setSelectedNode(null, false);
       }
       sceneEngine.resetView();
-      hud.syncState(state, currentDataset);
+      store.resetView();
     }
   });
 

@@ -1,4 +1,10 @@
-import { FileExtension, FileNode, LanguageGroup, RepoDataset } from '../types.ts';
+import {
+  FileExtension,
+  FileNode,
+  IngestedRepository,
+  LanguageGroup,
+  RepoDataset,
+} from '../types.ts';
 
 interface RawFileSpec {
   id: string;
@@ -1960,6 +1966,45 @@ export function extractRepoNameFromInput(rawInput: string): string {
     return parts[parts.length - 1];
   }
   return parts[0] || 'custom-workspace';
+}
+
+function mapToVisualExtension(rawExt: string): FileExtension {
+  const ext = rawExt.toLowerCase();
+  if (ext === 'py') return 'py';
+  if (ext === 'cpp' || ext === 'c') return 'cpp';
+  if (ext === 'h' || ext === 'hpp') return 'h';
+  if (ext === 'ts' || ext === 'tsx') return 'ts';
+  return 'js';
+}
+
+/**
+ * Converts an IngestedRepository into a renderable RepoDataset without
+ * dependency edge parsing (Phase 2). Distributes files into rings by path depth.
+ */
+export function buildDatasetFromIngestedRepo(ingested: IngestedRepository): RepoDataset {
+  const specs: RawFileSpec[] = ingested.files.map((file, idx) => {
+    const slashDepth = Math.max(0, file.path.split('/').length - 1);
+    const depth = Math.min(3, slashDepth) as 0 | 1 | 2 | 3;
+    const previewLines = file.content.split(/\r\n|\r|\n/).slice(0, 120).join('\n');
+
+    return {
+      id: `ingested_${idx}`,
+      path: file.path,
+      extension: mapToVisualExtension(file.extension),
+      sizeBytes: file.sizeBytes,
+      lineCount: file.lineCount,
+      depth,
+      outgoingIds: [],
+      codePreview: previewLines || `// Empty file: ${file.path}`,
+    };
+  });
+
+  return {
+    id: `${ingested.source}-${ingested.label}`,
+    label: ingested.label,
+    branch: ingested.branch,
+    files: hydrateRepoFiles(specs, 0.4),
+  };
 }
 
 export function buildCustomRepoDataset(repoName: string, droppedPaths?: string[]): RepoDataset {

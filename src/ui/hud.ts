@@ -121,7 +121,7 @@ export class ExplorerHud {
       </div>
 
       <!-- STATE A: Landing / Empty Overlay -->
-      <div id="landing-overlay" class="fixed inset-0 z-30 flex items-center justify-center px-6 bg-[#0B0D12]/55 hud-transition">
+      <div id="landing-overlay" class="fixed inset-0 z-30 pointer-events-auto flex items-center justify-center px-6 bg-[#0B0D12]/55 hud-transition">
         <div class="w-full max-w-xl flex flex-col items-center text-center">
           <h1 class="text-4xl sm:text-5xl font-semibold tracking-tight text-[#F4F4F5] [text-wrap:balance]">
             Spatial File Explorer
@@ -678,10 +678,12 @@ export class ExplorerHud {
     // Mode visibility (State A vs State B)
     if (this.state.viewMode === 'landing') {
       this.landingOverlay.classList.remove('opacity-0', 'pointer-events-none');
+      this.landingOverlay.classList.add('pointer-events-auto');
       this.explorerChrome.classList.add('opacity-0', 'pointer-events-none');
       this.labelsLayer.innerHTML = '';
       this.hideTooltip();
     } else {
+      this.landingOverlay.classList.remove('pointer-events-auto');
       this.landingOverlay.classList.add('opacity-0', 'pointer-events-none');
       this.explorerChrome.classList.remove('opacity-0');
     }

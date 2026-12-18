@@ -381,7 +381,7 @@ export class ConstellationScene {
       dataset.files.forEach((file, instanceId) => {
         const colorHex = getExtensionColorHex(file.extension);
         const baseColor = new THREE.Color(colorHex);
-        const baseScale = file.radius ?? computeLogNodeRadius(file.sizeBytes);
+        const baseScale = (file.radius ?? computeLogNodeRadius(file.sizeBytes)) * 2.0;
 
         _instancePos.set(file.position.x, file.position.y, file.position.z);
         _instanceScale.setScalar(baseScale * this.nodeScaleMultiplier);

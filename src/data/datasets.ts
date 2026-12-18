@@ -5,6 +5,7 @@ import {
   LanguageGroup,
   RepoDataset,
 } from '../types.ts';
+import { ParsedDependencyGraph } from '../parser/graphBuilder.ts';
 
 interface RawFileSpec {
   id: string;
@@ -1978,23 +1979,29 @@ function mapToVisualExtension(rawExt: string): FileExtension {
 }
 
 /**
- * Converts an IngestedRepository into a renderable RepoDataset without
- * dependency edge parsing (Phase 2). Distributes files into rings by path depth.
+ * Converts an IngestedRepository (and optional Phase 2 dependency graph) into a
+ * renderable RepoDataset using simple path-depth rings (Phase 3 layout comes later).
  */
-export function buildDatasetFromIngestedRepo(ingested: IngestedRepository): RepoDataset {
-  const specs: RawFileSpec[] = ingested.files.map((file, idx) => {
+export function buildDatasetFromIngestedRepo(
+  ingested: IngestedRepository,
+  graph?: ParsedDependencyGraph,
+): RepoDataset {
+  const graphNodeById = new Map(graph?.nodes.map((n) => [n.id, n]) ?? []);
+
+  const specs: RawFileSpec[] = ingested.files.map((file) => {
     const slashDepth = Math.max(0, file.path.split('/').length - 1);
     const depth = Math.min(3, slashDepth) as 0 | 1 | 2 | 3;
     const previewLines = file.content.split(/\r\n|\r|\n/).slice(0, 120).join('\n');
+    const graphNode = graphNodeById.get(file.path);
 
     return {
-      id: `ingested_${idx}`,
+      id: file.path,
       path: file.path,
       extension: mapToVisualExtension(file.extension),
       sizeBytes: file.sizeBytes,
       lineCount: file.lineCount,
       depth,
-      outgoingIds: [],
+      outgoingIds: graphNode ? graphNode.outgoingIds : [],
       codePreview: previewLines || `// Empty file: ${file.path}`,
     };
   });

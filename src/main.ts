@@ -6,10 +6,8 @@ import {
 } from './data/datasets.ts';
 import { ConstellationScene } from './engine/constellationScene.ts';
 import { ingestGithubRepository } from './ingestion/githubRepoAdapter.ts';
-import {
-  ingestLocalDataTransfer,
-  ingestLocalFileList,
-} from './ingestion/localFolderAdapter.ts';
+import { ingestLocalDataTransfer, ingestLocalFileList } from './ingestion/localFolderAdapter.ts';
+import { buildDependencyGraph } from './parser/graphBuilder.ts';
 import { AppStore } from './state/store.ts';
 import { ExplorerHud } from './ui/hud.ts';
 
@@ -56,16 +54,24 @@ function bootstrap(): void {
   }
 
   function handleIngestedRepository(ingested: IngestedRepository): void {
+    const graph = buildDependencyGraph(ingested.files);
+
     console.info('[Spatial File Explorer] Ingested repository:', {
       source: ingested.source,
       name: ingested.label,
       branch: ingested.branch,
       totalFiles: ingested.files.length,
       sampleEntry: ingested.files[0] ?? null,
-      files: ingested.files,
     });
 
-    const dataset = buildDatasetFromIngestedRepo(ingested);
+    console.info('[Spatial File Explorer] Parsed dependency graph:', {
+      totalNodes: graph.nodes.length,
+      totalEdges: graph.edges.length,
+      sampleLinks: graph.edges.slice(0, 10).map((e) => `${e.fromId} -> ${e.toId}`),
+      graph,
+    });
+
+    const dataset = buildDatasetFromIngestedRepo(ingested, graph);
     enterExplorerWithDataset(dataset);
   }
 

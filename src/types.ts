@@ -2,6 +2,28 @@ export type FileExtension = 'js' | 'ts' | 'py' | 'cpp' | 'h';
 
 export type LanguageGroup = 'js_ts' | 'py' | 'cpp_h';
 
+/**
+ * Normalized file record contract returned by all ingestion adapters
+ * (local folder picker, drag-and-drop, and GitHub API).
+ */
+export interface NormalizedFileRecord {
+  path: string;
+  name: string;
+  extension: string;
+  sizeBytes: number;
+  lineCount: number;
+  content: string;
+}
+
+export type IngestionSource = 'local' | 'github';
+
+export interface IngestedRepository {
+  label: string;
+  branch: string;
+  source: IngestionSource;
+  files: NormalizedFileRecord[];
+}
+
 export interface FileNode {
   id: string;
   name: string;
@@ -39,4 +61,6 @@ export interface AppState {
   openPopover: PopoverKind;
   nodeScale: number;
   edgeOpacity: number;
+  isIngesting: boolean;
+  ingestionError: string | null;
 }

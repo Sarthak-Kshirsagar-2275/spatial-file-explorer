@@ -99,6 +99,7 @@ export class ConstellationScene {
   private nodeVisuals = new Map<string, NodeVisual>();
   private nodeIdByInstance: string[] = [];
   private nodeInstancedMesh: THREE.InstancedMesh | null = null;
+  private collarGeom: THREE.TorusGeometry | null = null;
   private edgeSegments: THREE.LineSegments | null = null;
   private edgeColorAttr: THREE.BufferAttribute | null = null;
   private edgeVisuals: EdgeVisual[] = [];
@@ -280,8 +281,7 @@ export class ConstellationScene {
     this.scene.add(points);
   }
 
-  private createHierarchicalRingGuides(customRings?: RingTierSpec[]): void {
-    // Dispose and clear any previous ring guides
+  private clearRings(): void {
     while (this.ringsGroup.children.length > 0) {
       const child = this.ringsGroup.children[0] as THREE.Line;
       child.geometry.dispose();
@@ -292,6 +292,10 @@ export class ConstellationScene {
       }
       this.ringsGroup.remove(child);
     }
+  }
+
+  private createHierarchicalRingGuides(customRings?: RingTierSpec[]): void {
+    this.clearRings();
 
     const rings =
       customRings && customRings.length > 0
@@ -356,6 +360,7 @@ export class ConstellationScene {
 
     const coreGeom = new THREE.IcosahedronGeometry(1, 2);
     const collarGeom = new THREE.TorusGeometry(1.38, 0.055, 8, 36);
+    this.collarGeom = collarGeom;
 
     const nodeMap = new Map<string, FileNode>();
     for (const file of dataset.files) {
@@ -542,8 +547,11 @@ export class ConstellationScene {
       this.nodeInstancedMesh.dispose();
       this.nodeInstancedMesh = null;
     }
+    if (this.collarGeom) {
+      this.collarGeom.dispose();
+      this.collarGeom = null;
+    }
     this.nodeVisuals.forEach((nv) => {
-      if (nv.collarMesh) nv.collarMesh.geometry.dispose();
       if (nv.collarMaterial) nv.collarMaterial.dispose();
     });
     this.nodeVisuals.clear();
@@ -1034,6 +1042,7 @@ export class ConstellationScene {
     dom.removeEventListener('webglcontextrestored', this.boundOnContextRestored);
 
     this.clearGraph();
+    this.clearRings();
     this.pulseGeometry.dispose();
     this.pulseOutgoingMat.dispose();
     this.pulseIncomingMat.dispose();

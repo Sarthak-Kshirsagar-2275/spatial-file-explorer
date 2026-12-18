@@ -27,7 +27,6 @@ interface NodeVisual {
   instanceId: number;
   collarMesh: THREE.Mesh | null;
   collarMaterial: THREE.MeshStandardMaterial | null;
-  hitMesh: THREE.Mesh;
   baseScale: number;
   baseColor: THREE.Color;
   currentDimFactor: number;
@@ -103,7 +102,6 @@ export class ConstellationScene {
   private edgeSegments: THREE.LineSegments | null = null;
   private edgeColorAttr: THREE.BufferAttribute | null = null;
   private edgeVisuals: EdgeVisual[] = [];
-  private hitMeshes: THREE.Mesh[] = [];
   private pulseParticles: { mesh: THREE.Mesh; edge: EdgeVisual; t: number; speed: number }[] = [];
   private pulseGeometry: THREE.SphereGeometry;
   private pulseOutgoingMat: THREE.MeshBasicMaterial;
@@ -119,6 +117,7 @@ export class ConstellationScene {
   private selectedNodeId: string | null = null;
   private hoveredNodeId: string | null = null;
   private nodeScaleMultiplier = 1.0;
+  private needsMatrixRefresh = false;
   private baseEdgeOpacity = 0.24;
   private maxRingRadius = 31.0;
 
@@ -205,8 +204,8 @@ export class ConstellationScene {
       this.isFlying = false;
     });
 
-    // Raycaster strictly on layer 1 (hit spheres)
-    this.raycaster.layers.set(1);
+    // Raycast directly against InstancedMesh on default layer 0
+    this.raycaster.layers.set(0);
 
     // Groups
     this.graphGroup = new THREE.Group();
@@ -357,8 +356,6 @@ export class ConstellationScene {
 
     const coreGeom = new THREE.IcosahedronGeometry(1, 2);
     const collarGeom = new THREE.TorusGeometry(1.38, 0.055, 8, 36);
-    const hitGeom = new THREE.SphereGeometry(1.85, 10, 10);
-    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
     const nodeMap = new Map<string, FileNode>();
     for (const file of dataset.files) {
@@ -410,21 +407,11 @@ export class ConstellationScene {
           this.nodesGroup.add(collarMesh);
         }
 
-        // Dedicated raycast hit mesh on layer 1 (replaced by instanceId raycasting next)
-        const hitMesh = new THREE.Mesh(hitGeom, hitMat);
-        hitMesh.layers.set(1);
-        hitMesh.position.copy(_instancePos);
-        hitMesh.scale.setScalar(Math.max(baseScale * 1.1, 0.85));
-        hitMesh.userData.nodeId = file.id;
-        this.nodesGroup.add(hitMesh);
-        this.hitMeshes.push(hitMesh);
-
         this.nodeVisuals.set(file.id, {
           node: file,
           instanceId,
           collarMesh,
           collarMaterial,
-          hitMesh,
           baseScale,
           baseColor,
           currentDimFactor: 1,
@@ -558,11 +545,9 @@ export class ConstellationScene {
     this.nodeVisuals.forEach((nv) => {
       if (nv.collarMesh) nv.collarMesh.geometry.dispose();
       if (nv.collarMaterial) nv.collarMaterial.dispose();
-      nv.hitMesh.geometry.dispose();
     });
     this.nodeVisuals.clear();
     this.nodeIdByInstance = [];
-    this.hitMeshes = [];
 
     if (this.edgeSegments) {
       this.edgeSegments.geometry.dispose();
@@ -636,6 +621,7 @@ export class ConstellationScene {
 
   public setNodeScale(scale: number): void {
     this.nodeScaleMultiplier = scale;
+    this.needsMatrixRefresh = true;
   }
 
   public setEdgeOpacity(opacity: number): void {
@@ -692,6 +678,14 @@ export class ConstellationScene {
     this.pointerDownPos.y = e.clientY;
   }
 
+  private raycastNodeId(): string | null {
+    if (!this.nodeInstancedMesh) return null;
+    const hits = this.raycaster.intersectObject(this.nodeInstancedMesh, false);
+    const instanceId = hits[0]?.instanceId;
+    if (typeof instanceId !== 'number') return null;
+    return this.nodeIdByInstance[instanceId] ?? null;
+  }
+
   private handlePointerMove(e: PointerEvent): void {
     if (this.viewMode !== 'explorer') return;
     this.lastPointerClient.x = e.clientX;
@@ -709,9 +703,7 @@ export class ConstellationScene {
 
     this.updatePointerNdc(e.clientX, e.clientY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.hitMeshes, false);
-
-    const nextHoverId = hits.length > 0 ? (hits[0].object.userData.nodeId as string) : null;
+    const nextHoverId = this.raycastNodeId();
     if (nextHoverId !== this.hoveredNodeId) {
       this.hoveredNodeId = nextHoverId;
       this.renderer.domElement.style.cursor = nextHoverId ? 'pointer' : 'grab';
@@ -742,9 +734,7 @@ export class ConstellationScene {
 
     this.updatePointerNdc(e.clientX, e.clientY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.hitMeshes, false);
-
-    const clickedId = hits.length > 0 ? (hits[0].object.userData.nodeId as string) : null;
+    const clickedId = this.raycastNodeId();
     this.callbacks.onSelectNode(clickedId);
   }
 
@@ -870,7 +860,7 @@ export class ConstellationScene {
       const s = nv.baseScale * this.nodeScaleMultiplier * nv.currentScaleMult;
 
       if (this.nodeInstancedMesh) {
-        if (Math.abs(nv.currentScaleMult - prevScale) > 0.0005 || this.nodeScaleMultiplier !== 1) {
+        if (Math.abs(nv.currentScaleMult - prevScale) > 0.0005 || this.needsMatrixRefresh) {
           _instancePos.set(nv.node.position.x, nv.node.position.y, nv.node.position.z);
           _instanceScale.setScalar(s);
           _instanceMatrix.compose(_instancePos, _instanceQuat, _instanceScale);
@@ -891,6 +881,8 @@ export class ConstellationScene {
         nv.collarMesh.rotation.z += dt * (id === focusId ? 0.9 : 0.22);
       }
     });
+
+    this.needsMatrixRefresh = false;
 
     if (this.nodeInstancedMesh) {
       if (matrixDirty) this.nodeInstancedMesh.instanceMatrix.needsUpdate = true;

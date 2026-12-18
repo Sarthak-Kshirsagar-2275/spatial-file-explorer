@@ -730,6 +730,9 @@ export class ExplorerHud {
     }
 
     // Inspector Drawer
+    if (!this.state.selectedNodeId) {
+      this.activeDrawerTab = 'connections';
+    }
     this.syncDrawer();
   }
 

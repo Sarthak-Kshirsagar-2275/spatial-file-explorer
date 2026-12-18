@@ -537,6 +537,11 @@ export class ConstellationScene {
 
     this.selectedNodeId = null;
     this.hoveredNodeId = null;
+    this.isFlying = false;
+    this.needsMatrixRefresh = false;
+    this.renderer.domElement.style.cursor = 'grab';
+    this.callbacks.onHoverNode(null, 0, 0);
+    this.callbacks.onProjectedLabels([]);
     this.rebuildPulseParticles();
   }
 

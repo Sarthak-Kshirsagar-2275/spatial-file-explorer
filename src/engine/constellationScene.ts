@@ -11,7 +11,7 @@ export interface ProjectedLabel {
   path: string;
   x: number;
   y: number;
-  role: 'selected' | 'outgoing' | 'incoming';
+  role: 'selected' | 'outgoing' | 'incoming' | 'guide';
   zOrder: number;
 }
 
@@ -117,6 +117,7 @@ export class ConstellationScene {
   private viewMode: ViewMode = 'landing';
   private selectedNodeId: string | null = null;
   private hoveredNodeId: string | null = null;
+  private topmostNodeId: string | null = null;
   private nodeScaleMultiplier = 1.0;
   private needsMatrixRefresh = false;
   private baseEdgeOpacity = 0.24;
@@ -537,12 +538,24 @@ export class ConstellationScene {
 
     this.selectedNodeId = null;
     this.hoveredNodeId = null;
+    this.topmostNodeId = this.findTopmostNodeId(dataset.files);
     this.isFlying = false;
     this.needsMatrixRefresh = false;
     this.renderer.domElement.style.cursor = 'grab';
     this.callbacks.onHoverNode(null, 0, 0);
     this.callbacks.onProjectedLabels([]);
     this.rebuildPulseParticles();
+  }
+
+  private findTopmostNodeId(files: FileNode[]): string | null {
+    if (files.length === 0) return null;
+    let best = files[0];
+    for (const file of files) {
+      if (file.position.y > best.position.y) {
+        best = file;
+      }
+    }
+    return best.id;
   }
 
   private clearGraph(): void {
@@ -623,7 +636,9 @@ export class ConstellationScene {
     if (!nodeId) {
       this.hoveredNodeId = null;
       this.callbacks.onHoverNode(null, 0, 0);
-      this.callbacks.onProjectedLabels([]);
+      if (this.viewMode === 'landing') {
+        this.callbacks.onProjectedLabels([]);
+      }
     }
     this.rebuildPulseParticles();
 
@@ -976,13 +991,7 @@ export class ConstellationScene {
   }
 
   private emitProjectedLabels(): void {
-    if (this.viewMode !== 'explorer' || !this.selectedNodeId) {
-      return;
-    }
-
-    const selectedVisual = this.nodeVisuals.get(this.selectedNodeId);
-    if (!selectedVisual) {
-      this.callbacks.onProjectedLabels([]);
+    if (this.viewMode !== 'explorer') {
       return;
     }
 
@@ -1014,6 +1023,21 @@ export class ConstellationScene {
         zOrder,
       });
     };
+
+    if (!this.selectedNodeId) {
+      const topmostVisual = this.topmostNodeId ? this.nodeVisuals.get(this.topmostNodeId) : undefined;
+      if (topmostVisual) {
+        projectNode(topmostVisual, 'guide', 25);
+      }
+      this.callbacks.onProjectedLabels(labels);
+      return;
+    }
+
+    const selectedVisual = this.nodeVisuals.get(this.selectedNodeId);
+    if (!selectedVisual) {
+      this.callbacks.onProjectedLabels([]);
+      return;
+    }
 
     // Selected node gets z-index boost (30 vs 20 for neighbors)
     projectNode(selectedVisual, 'selected', 30);

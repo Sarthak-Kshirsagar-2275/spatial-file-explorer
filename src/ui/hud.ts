@@ -929,15 +929,20 @@ export class ExplorerHud {
     this.labelsLayer.innerHTML = labels
       .map((lbl) => {
         const isSelected = lbl.role === 'selected';
+        const isGuide = lbl.role === 'guide';
         const borderClass = isSelected
           ? 'border-white/30 bg-[#12161F]/95 text-[#F4F4F5] shadow-lg'
-          : 'border-white/[0.10] bg-[#0F1219]/90 text-[#D4D4D8]';
+          : isGuide
+            ? 'border-white/25 bg-[#12161F]/90 text-[#F4F4F5]'
+            : 'border-white/[0.10] bg-[#0F1219]/90 text-[#D4D4D8]';
         const roleCue =
           lbl.role === 'outgoing'
             ? `<span class="text-[#38BDF8]" aria-hidden="true">→</span>`
             : lbl.role === 'incoming'
               ? `<span class="text-[#FBBF24]" aria-hidden="true">←</span>`
-              : '';
+              : isGuide
+                ? `<span class="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" aria-hidden="true"></span>`
+                : '';
 
         return `<button
           type="button"

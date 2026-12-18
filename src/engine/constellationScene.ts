@@ -37,13 +37,14 @@ interface NodeVisual {
 interface EdgeVisual {
   sourceId: string;
   targetId: string;
-  line: THREE.Line;
-  material: THREE.LineBasicMaterial;
   curve: THREE.QuadraticBezierCurve3;
-  baseColor: THREE.Color;
+  vertexStart: number;
+  vertexCount: number;
   currentOpacity: number;
   currentColor: THREE.Color;
 }
+
+const EDGE_CURVE_SEGMENTS = 24;
 
 // Pre-allocated scratch math helpers (Zero GC inside render loop)
 const _projVec = new THREE.Vector3();
@@ -99,6 +100,8 @@ export class ConstellationScene {
   private nodeVisuals = new Map<string, NodeVisual>();
   private nodeIdByInstance: string[] = [];
   private nodeInstancedMesh: THREE.InstancedMesh | null = null;
+  private edgeSegments: THREE.LineSegments | null = null;
+  private edgeColorAttr: THREE.BufferAttribute | null = null;
   private edgeVisuals: EdgeVisual[] = [];
   private hitMeshes: THREE.Mesh[] = [];
   private pulseParticles: { mesh: THREE.Mesh; edge: EdgeVisual; t: number; speed: number }[] = [];
@@ -437,7 +440,14 @@ export class ConstellationScene {
       coreGeom.dispose();
     }
 
-    // Build Directed Curved Edges
+    // Build Batched Directed Curved Edges via single THREE.LineSegments
+    const rawEdges: Array<{
+      sourceId: string;
+      targetId: string;
+      curve: THREE.QuadraticBezierCurve3;
+      points: THREE.Vector3[];
+    }> = [];
+
     for (const source of dataset.files) {
       for (const targetId of source.outgoingIds) {
         const target = nodeMap.get(targetId);
@@ -461,29 +471,76 @@ export class ConstellationScene {
           .addScaledVector(_upAxis, dist * 0.12);
 
         const curve = new THREE.QuadraticBezierCurve3(_vecA.clone(), controlPt, _vecB.clone());
-        const points = curve.getPoints(24);
-        const geometry = new THREE.BufferGeometry().setFromPoints(points);
-        const material = new THREE.LineBasicMaterial({
-          color: _colorNeutralEdge.clone(),
-          transparent: true,
-          opacity: this.baseEdgeOpacity,
-          depthWrite: false,
-        });
-
-        const line = new THREE.Line(geometry, material);
-        this.edgesGroup.add(line);
-
-        this.edgeVisuals.push({
+        rawEdges.push({
           sourceId: source.id,
           targetId: target.id,
-          line,
-          material,
           curve,
-          baseColor: _colorNeutralEdge.clone(),
+          points: curve.getPoints(EDGE_CURVE_SEGMENTS),
+        });
+      }
+    }
+
+    if (rawEdges.length > 0) {
+      const verticesPerEdge = EDGE_CURVE_SEGMENTS * 2;
+      const totalVertices = rawEdges.length * verticesPerEdge;
+      const positions = new Float32Array(totalVertices * 3);
+      const colors = new Float32Array(totalVertices * 4);
+
+      let vertexCursor = 0;
+      for (const item of rawEdges) {
+        const vertexStart = vertexCursor;
+        for (let seg = 0; seg < EDGE_CURVE_SEGMENTS; seg++) {
+          const p0 = item.points[seg];
+          const p1 = item.points[seg + 1];
+
+          const posBase = vertexCursor * 3;
+          positions[posBase] = p0.x;
+          positions[posBase + 1] = p0.y;
+          positions[posBase + 2] = p0.z;
+          positions[posBase + 3] = p1.x;
+          positions[posBase + 4] = p1.y;
+          positions[posBase + 5] = p1.z;
+
+          const colBase = vertexCursor * 4;
+          colors[colBase] = _colorNeutralEdge.r;
+          colors[colBase + 1] = _colorNeutralEdge.g;
+          colors[colBase + 2] = _colorNeutralEdge.b;
+          colors[colBase + 3] = this.baseEdgeOpacity;
+          colors[colBase + 4] = _colorNeutralEdge.r;
+          colors[colBase + 5] = _colorNeutralEdge.g;
+          colors[colBase + 6] = _colorNeutralEdge.b;
+          colors[colBase + 7] = this.baseEdgeOpacity;
+
+          vertexCursor += 2;
+        }
+
+        this.edgeVisuals.push({
+          sourceId: item.sourceId,
+          targetId: item.targetId,
+          curve: item.curve,
+          vertexStart,
+          vertexCount: verticesPerEdge,
           currentOpacity: this.baseEdgeOpacity,
           currentColor: _colorNeutralEdge.clone(),
         });
       }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const colorAttr = new THREE.BufferAttribute(colors, 4);
+      colorAttr.setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute('color', colorAttr);
+
+      const material = new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 1,
+        depthWrite: false,
+      });
+
+      this.edgeColorAttr = colorAttr;
+      this.edgeSegments = new THREE.LineSegments(geometry, material);
+      this.edgesGroup.add(this.edgeSegments);
     }
 
     this.selectedNodeId = null;
@@ -507,9 +564,11 @@ export class ConstellationScene {
     this.nodeIdByInstance = [];
     this.hitMeshes = [];
 
-    for (const ev of this.edgeVisuals) {
-      ev.line.geometry.dispose();
-      ev.material.dispose();
+    if (this.edgeSegments) {
+      this.edgeSegments.geometry.dispose();
+      (this.edgeSegments.material as THREE.Material).dispose();
+      this.edgeSegments = null;
+      this.edgeColorAttr = null;
     }
     this.edgeVisuals = [];
 
@@ -840,27 +899,61 @@ export class ConstellationScene {
       }
     }
 
-    // Update Edge opacities & semantic colors
-    for (const ev of this.edgeVisuals) {
-      let targetOpacity = isDimmedMode ? this.baseEdgeOpacity * 0.55 : this.baseEdgeOpacity;
-      _targetColor.copy(_colorNeutralEdge);
+    // Update Batched Edge vertex colors & alphas in-place
+    if (this.edgeColorAttr) {
+      const colorArray = this.edgeColorAttr.array as Float32Array;
+      let edgeColorDirty = false;
+      const lerpAlpha = 1 - Math.exp(-dampSpeed * dt);
 
-      if (focusId) {
-        if (ev.sourceId === focusId) {
-          targetOpacity = Math.max(0.88, this.baseEdgeOpacity);
-          _targetColor.copy(_colorOutgoing);
-        } else if (ev.targetId === focusId) {
-          targetOpacity = Math.max(0.88, this.baseEdgeOpacity);
-          _targetColor.copy(_colorIncoming);
-        } else {
-          targetOpacity = 0.045;
+      for (const ev of this.edgeVisuals) {
+        let targetOpacity = isDimmedMode ? this.baseEdgeOpacity * 0.55 : this.baseEdgeOpacity;
+        _targetColor.copy(_colorNeutralEdge);
+
+        if (focusId) {
+          if (ev.sourceId === focusId) {
+            targetOpacity = Math.max(0.88, this.baseEdgeOpacity);
+            _targetColor.copy(_colorOutgoing);
+          } else if (ev.targetId === focusId) {
+            targetOpacity = Math.max(0.88, this.baseEdgeOpacity);
+            _targetColor.copy(_colorIncoming);
+          } else {
+            targetOpacity = 0.045;
+          }
+        }
+
+        const prevOpacity = ev.currentOpacity;
+        const prevR = ev.currentColor.r;
+        const prevG = ev.currentColor.g;
+        const prevB = ev.currentColor.b;
+
+        ev.currentOpacity = THREE.MathUtils.damp(ev.currentOpacity, targetOpacity, dampSpeed, dt);
+        ev.currentColor.lerp(_targetColor, lerpAlpha);
+
+        if (
+          Math.abs(ev.currentOpacity - prevOpacity) > 0.0008 ||
+          Math.abs(ev.currentColor.r - prevR) > 0.001 ||
+          Math.abs(ev.currentColor.g - prevG) > 0.001 ||
+          Math.abs(ev.currentColor.b - prevB) > 0.001
+        ) {
+          const r = ev.currentColor.r;
+          const g = ev.currentColor.g;
+          const b = ev.currentColor.b;
+          const a = ev.currentOpacity;
+          const start = ev.vertexStart * 4;
+          const end = start + ev.vertexCount * 4;
+          for (let idx = start; idx < end; idx += 4) {
+            colorArray[idx] = r;
+            colorArray[idx + 1] = g;
+            colorArray[idx + 2] = b;
+            colorArray[idx + 3] = a;
+          }
+          edgeColorDirty = true;
         }
       }
 
-      ev.currentOpacity = THREE.MathUtils.damp(ev.currentOpacity, targetOpacity, dampSpeed, dt);
-      ev.currentColor.lerp(_targetColor, 1 - Math.exp(-dampSpeed * dt));
-      ev.material.opacity = ev.currentOpacity;
-      ev.material.color.copy(ev.currentColor);
+      if (edgeColorDirty) {
+        this.edgeColorAttr.needsUpdate = true;
+      }
     }
 
     // Advance directional flow beads along active focused arcs

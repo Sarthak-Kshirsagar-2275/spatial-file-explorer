@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { FileNode, RepoDataset, ViewMode } from '../types.ts';
+import { FileNode, RepoDataset, RingTierSpec, ViewMode } from '../types.ts';
 import { getExtensionColorHex } from '../data/datasets.ts';
+import { computeLogNodeRadius } from '../layout/nodeScaling.ts';
 
 export interface ProjectedLabel {
   id: string;
@@ -112,6 +113,7 @@ export class ConstellationScene {
   private hoveredNodeId: string | null = null;
   private nodeScaleMultiplier = 1.0;
   private baseEdgeOpacity = 0.24;
+  private maxRingRadius = 31.0;
 
   // Camera smooth fly-to target state
   private isFlying = false;
@@ -272,15 +274,43 @@ export class ConstellationScene {
     this.scene.add(points);
   }
 
-  private createHierarchicalRingGuides(): void {
-    const rings = [
-      { radius: 4.5, y: 11.5, opacity: 0.14 },
-      { radius: 13.5, y: 4.2, opacity: 0.11 },
-      { radius: 22.5, y: -3.2, opacity: 0.09 },
-      { radius: 31.0, y: -10.5, opacity: 0.07 },
-    ];
+  private createHierarchicalRingGuides(customRings?: RingTierSpec[]): void {
+    // Dispose and clear any previous ring guides
+    while (this.ringsGroup.children.length > 0) {
+      const child = this.ringsGroup.children[0] as THREE.Line;
+      child.geometry.dispose();
+      if (Array.isArray(child.material)) {
+        child.material.forEach((m) => m.dispose());
+      } else {
+        child.material.dispose();
+      }
+      this.ringsGroup.remove(child);
+    }
+
+    const rings =
+      customRings && customRings.length > 0
+        ? customRings.map((ring, idx) => ({
+            radius: ring.radius,
+            y: ring.y,
+            opacity: Math.max(0.05, 0.14 - idx * 0.02),
+          }))
+        : [
+            { radius: 4.5, y: 11.5, opacity: 0.14 },
+            { radius: 13.5, y: 4.2, opacity: 0.11 },
+            { radius: 22.5, y: -3.2, opacity: 0.09 },
+            { radius: 31.0, y: -10.5, opacity: 0.07 },
+          ];
+
+    let minY = -11;
+    let maxY = 12;
+    let maxR = 31;
 
     rings.forEach((ring) => {
+      if (ring.y < minY) minY = ring.y;
+      if (ring.y > maxY) maxY = ring.y;
+      if (ring.radius > maxR) maxR = ring.radius;
+      if (ring.radius <= 0.1) return;
+
       const segs = 96;
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i < segs; i++) {
@@ -298,10 +328,12 @@ export class ConstellationScene {
       this.ringsGroup.add(loop);
     });
 
+    this.maxRingRadius = maxR;
+
     // Subtle central vertical observatory axis line
     const axisGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, -14, 0),
-      new THREE.Vector3(0, 15, 0),
+      new THREE.Vector3(0, minY - 3, 0),
+      new THREE.Vector3(0, maxY + 3, 0),
     ]);
     const axisMat = new THREE.LineBasicMaterial({
       color: 0x64748b,
@@ -314,6 +346,7 @@ export class ConstellationScene {
 
   public loadDataset(dataset: RepoDataset): void {
     this.clearGraph();
+    this.createHierarchicalRingGuides(dataset.rings);
 
     const coreGeom = new THREE.IcosahedronGeometry(1, 2);
     const collarGeom = new THREE.TorusGeometry(1.38, 0.055, 8, 36);
@@ -330,9 +363,8 @@ export class ConstellationScene {
       const colorHex = getExtensionColorHex(file.extension);
       const baseColor = new THREE.Color(colorHex);
 
-      // Scale gracefully by file size (log10)
-      const logSize = Math.log10(Math.max(file.sizeBytes, 800));
-      const baseScale = THREE.MathUtils.clamp(0.48 + (logSize - 3.0) * 0.34, 0.48, 1.18);
+      // Scale gracefully by file size (logarithmic)
+      const baseScale = file.radius ?? computeLogNodeRadius(file.sizeBytes);
 
       const group = new THREE.Group();
       group.position.set(file.position.x, file.position.y, file.position.z);
@@ -559,7 +591,8 @@ export class ConstellationScene {
   }
 
   public resetView(): void {
-    this.flyTargetPos.copy(DEFAULT_CAMERA_POS);
+    const scaleFactor = Math.max(1, this.maxRingRadius / 34);
+    this.flyTargetPos.copy(DEFAULT_CAMERA_POS).multiplyScalar(scaleFactor);
     this.flyTargetLook.copy(DEFAULT_CAMERA_TARGET);
     this.isFlying = true;
   }

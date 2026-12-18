@@ -6,6 +6,7 @@ import {
   RepoDataset,
 } from '../types.ts';
 import { ParsedDependencyGraph } from '../parser/graphBuilder.ts';
+import { computeDynamicConstellationLayout } from '../layout/ringLayout.ts';
 
 interface RawFileSpec {
   id: string;
@@ -1980,7 +1981,7 @@ function mapToVisualExtension(rawExt: string): FileExtension {
 
 /**
  * Converts an IngestedRepository (and optional Phase 2 dependency graph) into a
- * renderable RepoDataset using simple path-depth rings (Phase 3 layout comes later).
+ * renderable RepoDataset using the Phase 3 dynamic hierarchical depth & ring layout.
  */
 export function buildDatasetFromIngestedRepo(
   ingested: IngestedRepository,
@@ -1988,21 +1989,45 @@ export function buildDatasetFromIngestedRepo(
 ): RepoDataset {
   const graphNodeById = new Map(graph?.nodes.map((n) => [n.id, n]) ?? []);
 
-  const specs: RawFileSpec[] = ingested.files.map((file) => {
-    const slashDepth = Math.max(0, file.path.split('/').length - 1);
-    const depth = Math.min(3, slashDepth) as 0 | 1 | 2 | 3;
-    const previewLines = file.content.split(/\r\n|\r|\n/).slice(0, 120).join('\n');
+  const layoutInput = ingested.files.map((file) => {
     const graphNode = graphNodeById.get(file.path);
+    return {
+      id: file.path,
+      name: file.name,
+      path: file.path,
+      sizeBytes: file.sizeBytes,
+      outgoingIds: graphNode ? graphNode.outgoingIds : [],
+      incomingIds: graphNode ? graphNode.incomingIds : [],
+    };
+  });
+
+  const layout = computeDynamicConstellationLayout(layoutInput);
+
+  const files: FileNode[] = ingested.files.map((file) => {
+    const graphNode = graphNodeById.get(file.path);
+    const placed = layout.nodes.get(file.path) ?? {
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 0.6,
+      depth: 0,
+    };
+    const previewLines = file.content.split(/\r\n|\r|\n/).slice(0, 120).join('\n');
 
     return {
       id: file.path,
+      name: file.name,
       path: file.path,
       extension: mapToVisualExtension(file.extension),
+      languageGroup: getLanguageGroup(mapToVisualExtension(file.extension)),
       sizeBytes: file.sizeBytes,
       lineCount: file.lineCount,
-      depth,
+      depth: placed.depth,
       outgoingIds: graphNode ? graphNode.outgoingIds : [],
+      incomingIds: graphNode ? graphNode.incomingIds : [],
       codePreview: previewLines || `// Empty file: ${file.path}`,
+      radius: placed.radius,
+      position: { x: placed.x, y: placed.y, z: placed.z },
     };
   });
 
@@ -2010,7 +2035,8 @@ export function buildDatasetFromIngestedRepo(
     id: `${ingested.source}-${ingested.label}`,
     label: ingested.label,
     branch: ingested.branch,
-    files: hydrateRepoFiles(specs, 0.4),
+    files,
+    rings: layout.rings,
   };
 }
 
@@ -2043,7 +2069,7 @@ export function buildCustomRepoDataset(repoName: string, droppedPaths?: string[]
         extension: template.extension,
         sizeBytes: template.sizeBytes,
         lineCount: template.lineCount,
-        depth: template.depth,
+        depth: Math.min(3, Math.max(0, template.depth)) as 0 | 1 | 2 | 3,
         outgoingIds: template.outgoingIds,
         codePreview: template.codePreview,
       };
@@ -2057,7 +2083,7 @@ export function buildCustomRepoDataset(repoName: string, droppedPaths?: string[]
       extension: ext,
       sizeBytes: template.sizeBytes,
       lineCount: template.lineCount,
-      depth: template.depth,
+      depth: Math.min(3, Math.max(0, template.depth)) as 0 | 1 | 2 | 3,
       outgoingIds: template.outgoingIds,
       codePreview: `// Preview mapped from dropped workspace: ${droppedPath}\n${template.codePreview}`,
     };

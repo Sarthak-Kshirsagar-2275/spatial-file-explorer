@@ -1,11 +1,15 @@
 import './index.css';
-import { PopoverKind, RepoDataset } from './types.ts';
+import { IngestedRepository, PopoverKind, RepoDataset } from './types.ts';
 import {
   SAMPLE_REPOS,
-  buildCustomRepoDataset,
-  extractRepoNameFromInput,
+  buildDatasetFromIngestedRepo,
 } from './data/datasets.ts';
 import { ConstellationScene } from './engine/constellationScene.ts';
+import { ingestGithubRepository } from './ingestion/githubRepoAdapter.ts';
+import {
+  ingestLocalDataTransfer,
+  ingestLocalFileList,
+} from './ingestion/localFolderAdapter.ts';
 import { AppStore } from './state/store.ts';
 import { ExplorerHud } from './ui/hud.ts';
 
@@ -51,28 +55,44 @@ function bootstrap(): void {
     store.enterExplorer(dataset);
   }
 
+  function handleIngestedRepository(ingested: IngestedRepository): void {
+    console.info('[Spatial File Explorer] Ingested repository:', {
+      source: ingested.source,
+      name: ingested.label,
+      branch: ingested.branch,
+      totalFiles: ingested.files.length,
+      sampleEntry: ingested.files[0] ?? null,
+      files: ingested.files,
+    });
+
+    const dataset = buildDatasetFromIngestedRepo(ingested);
+    enterExplorerWithDataset(dataset);
+  }
+
+  async function runIngestion(task: () => Promise<IngestedRepository>): Promise<void> {
+    store.setIngestionStatus(true, null);
+    try {
+      const ingested = await task();
+      handleIngestedRepository(ingested);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to ingest repository. Please try again.';
+      console.error('[Spatial File Explorer] Ingestion failed:', err);
+      store.setIngestionStatus(false, message);
+    }
+  }
+
   hud = new ExplorerHud(hudHost, store.getDataset(), store.getState(), {
     onSelectSampleRepo: (repoId) => {
       const ds = SAMPLE_REPOS[repoId] || SAMPLE_REPOS['three.js'];
       enterExplorerWithDataset(ds);
     },
-    onSubmitGithubUrl: (rawInput) => {
-      const repoName = extractRepoNameFromInput(rawInput || 'custom-repo');
-      enterExplorerWithDataset(buildCustomRepoDataset(repoName));
-    },
-    onSelectLocalFolder: (files) => {
-      const firstRel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || files[0].name;
-      const rootFolder = firstRel.split('/')[0] || 'local-folder';
-      const paths = files.map((f) => (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
-      enterExplorerWithDataset(buildCustomRepoDataset(rootFolder, paths));
-    },
-    onDropLocalItems: (dataTransfer) => {
-      const files = Array.from(dataTransfer.files || []);
-      if (files.length === 0) return;
-      const names = files.map((f) => f.name);
-      const label = names.length === 1 ? names[0].replace(/\.[^.]+$/, '') : 'dropped-workspace';
-      enterExplorerWithDataset(buildCustomRepoDataset(label, names));
-    },
+    onSubmitGithubUrl: (rawInput) =>
+      runIngestion(() => ingestGithubRepository(rawInput)),
+    onSelectLocalFolder: (files) =>
+      runIngestion(() => ingestLocalFileList(files)),
+    onDropLocalItems: (dataTransfer) =>
+      runIngestion(() => ingestLocalDataTransfer(dataTransfer)),
     onClearIngestionError: () => {
       if (store.getState().ingestionError) {
         store.setIngestionStatus(false, null);

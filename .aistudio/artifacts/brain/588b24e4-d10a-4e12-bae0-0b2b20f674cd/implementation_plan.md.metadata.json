@@ -1,0 +1,6 @@
+{
+  "summary":  "Implementation plan for Spatial File Explorer, a 3D codebase constellation visualizer featuring distinct 35-file datasets per sample repository, hierarchical dependency-depth ring layout, blast-radius focus isolation, focused-and-neighbor 3D node labels, command palette navigation, and an on-demand file inspector drawer.",
+  "updatedAt":  "2026-12-18T09:24:55.169642770Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

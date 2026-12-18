@@ -1,0 +1,891 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { FileNode, RepoDataset, ViewMode } from '../types.ts';
+import { getExtensionColorHex } from '../data/datasets.ts';
+
+export interface ProjectedLabel {
+  id: string;
+  name: string;
+  path: string;
+  x: number;
+  y: number;
+  role: 'selected' | 'outgoing' | 'incoming';
+  zOrder: number;
+}
+
+export interface ConstellationCallbacks {
+  onHoverNode: (nodeId: string | null, clientX: number, clientY: number) => void;
+  onSelectNode: (nodeId: string | null) => void;
+  onProjectedLabels: (labels: ProjectedLabel[]) => void;
+  onContextStatusChange?: (lost: boolean) => void;
+}
+
+interface NodeVisual {
+  node: FileNode;
+  group: THREE.Group;
+  coreMesh: THREE.Mesh;
+  coreMaterial: THREE.MeshStandardMaterial;
+  collarMesh: THREE.Mesh | null;
+  collarMaterial: THREE.MeshStandardMaterial | null;
+  hitMesh: THREE.Mesh;
+  baseScale: number;
+  baseColor: THREE.Color;
+  currentOpacity: number;
+  currentEmissive: number;
+  currentScaleMult: number;
+}
+
+interface EdgeVisual {
+  sourceId: string;
+  targetId: string;
+  line: THREE.Line;
+  material: THREE.LineBasicMaterial;
+  curve: THREE.QuadraticBezierCurve3;
+  baseColor: THREE.Color;
+  currentOpacity: number;
+  currentColor: THREE.Color;
+}
+
+// Pre-allocated scratch math helpers (Zero GC inside render loop)
+const _projVec = new THREE.Vector3();
+const _targetColor = new THREE.Color();
+const _colorNeutralEdge = new THREE.Color(0x475569);
+const _colorOutgoing = new THREE.Color(0x38bdf8);
+const _colorIncoming = new THREE.Color(0xfbbf24);
+const _vecA = new THREE.Vector3();
+const _vecB = new THREE.Vector3();
+const _vecMid = new THREE.Vector3();
+const _upAxis = new THREE.Vector3(0, 1, 0);
+
+const DEFAULT_CAMERA_POS = new THREE.Vector3(0, 26, 62);
+const DEFAULT_CAMERA_TARGET = new THREE.Vector3(0, -1, 0);
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probeCanvas = document.createElement('canvas');
+    const gl = probeCanvas.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class ConstellationScene {
+  private container: HTMLElement;
+  private callbacks: ConstellationCallbacks;
+  private isSoftwareGl: boolean;
+
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private renderer: THREE.WebGLRenderer;
+  private controls: OrbitControls;
+  private envRenderTarget: THREE.WebGLRenderTarget;
+
+  private graphGroup: THREE.Group;
+  private nodesGroup: THREE.Group;
+  private edgesGroup: THREE.Group;
+  private ringsGroup: THREE.Group;
+  private pulseGroup: THREE.Group;
+
+  private nodeVisuals = new Map<string, NodeVisual>();
+  private edgeVisuals: EdgeVisual[] = [];
+  private hitMeshes: THREE.Mesh[] = [];
+  private pulseParticles: { mesh: THREE.Mesh; edge: EdgeVisual; t: number; speed: number }[] = [];
+  private pulseGeometry: THREE.SphereGeometry;
+  private pulseOutgoingMat: THREE.MeshBasicMaterial;
+  private pulseIncomingMat: THREE.MeshBasicMaterial;
+
+  private raycaster = new THREE.Raycaster();
+  private pointerNdc = new THREE.Vector2(-99, -99);
+  private lastRaycastAt = 0;
+  private pointerDownPos = { x: 0, y: 0 };
+  private lastPointerClient = { x: 0, y: 0 };
+
+  private viewMode: ViewMode = 'landing';
+  private selectedNodeId: string | null = null;
+  private hoveredNodeId: string | null = null;
+  private nodeScaleMultiplier = 1.0;
+  private baseEdgeOpacity = 0.24;
+
+  // Camera smooth fly-to target state
+  private isFlying = false;
+  private flyTargetPos = new THREE.Vector3().copy(DEFAULT_CAMERA_POS);
+  private flyTargetLook = new THREE.Vector3().copy(DEFAULT_CAMERA_TARGET);
+
+  private frameId = 0;
+  private isDisposed = false;
+  private lastTimestamp = performance.now();
+  private contextLost = false;
+
+  // Bound event listeners for clean teardown
+  private boundOnResize: () => void;
+  private boundOnPointerMove: (e: PointerEvent) => void;
+  private boundOnPointerLeave: () => void;
+  private boundOnPointerDown: (e: PointerEvent) => void;
+  private boundOnPointerUp: (e: PointerEvent) => void;
+  private boundOnContextLost: (e: Event) => void;
+  private boundOnContextRestored: () => void;
+
+  constructor(container: HTMLElement, callbacks: ConstellationCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.isSoftwareGl = detectSoftwareWebGL();
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x0b0d12);
+    this.scene.fog = new THREE.FogExp2(0x0b0d12, 0.0068);
+
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+
+    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 400);
+    this.camera.position.copy(DEFAULT_CAMERA_POS);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(width, height);
+
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.container.appendChild(this.renderer.domElement);
+
+    // Mandatory Studio Environment Reflection
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
+
+    // Three-Point Observatory Lighting
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.65);
+    this.scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
+    keyLight.position.set(28, 42, 34);
+    this.scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.65);
+    rimLight.position.set(-34, -18, -28);
+    this.scene.add(rimLight);
+
+    // OrbitControls
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.06;
+    this.controls.enablePan = true;
+    this.controls.minDistance = 8;
+    this.controls.maxDistance = 125;
+    this.controls.target.copy(DEFAULT_CAMERA_TARGET);
+
+    this.controls.addEventListener('start', () => {
+      // Immediately cancel scripted fly-to if user grabs the camera
+      this.isFlying = false;
+    });
+
+    // Raycaster strictly on layer 1 (hit spheres)
+    this.raycaster.layers.set(1);
+
+    // Groups
+    this.graphGroup = new THREE.Group();
+    this.ringsGroup = new THREE.Group();
+    this.edgesGroup = new THREE.Group();
+    this.nodesGroup = new THREE.Group();
+    this.pulseGroup = new THREE.Group();
+
+    this.graphGroup.add(this.ringsGroup);
+    this.graphGroup.add(this.edgesGroup);
+    this.graphGroup.add(this.nodesGroup);
+    this.graphGroup.add(this.pulseGroup);
+    this.scene.add(this.graphGroup);
+
+    // Subtle deep-field astronomical background dust
+    this.createObservatoryStarfield();
+    this.createHierarchicalRingGuides();
+
+    // Shared directional pulse resources
+    this.pulseGeometry = new THREE.SphereGeometry(0.18, 10, 10);
+    this.pulseOutgoingMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.9 });
+    this.pulseIncomingMat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.9 });
+
+    // Bind events
+    this.boundOnResize = this.handleResize.bind(this);
+    this.boundOnPointerMove = this.handlePointerMove.bind(this);
+    this.boundOnPointerLeave = this.handlePointerLeave.bind(this);
+    this.boundOnPointerDown = this.handlePointerDown.bind(this);
+    this.boundOnPointerUp = this.handlePointerUp.bind(this);
+    this.boundOnContextLost = this.handleContextLost.bind(this);
+    this.boundOnContextRestored = this.handleContextRestored.bind(this);
+
+    window.addEventListener('resize', this.boundOnResize);
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointermove', this.boundOnPointerMove);
+    dom.addEventListener('pointerleave', this.boundOnPointerLeave);
+    dom.addEventListener('pointerdown', this.boundOnPointerDown);
+    dom.addEventListener('pointerup', this.boundOnPointerUp);
+    dom.addEventListener('webglcontextlost', this.boundOnContextLost);
+    dom.addEventListener('webglcontextrestored', this.boundOnContextRestored);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.scheduleNextFrame();
+  }
+
+  private createObservatoryStarfield(): void {
+    const count = 420;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const r = 68 + Math.random() * 95;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0x94a3b8,
+      size: 0.35,
+      transparent: true,
+      opacity: 0.28,
+      sizeAttenuation: true,
+      depthWrite: false,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    this.scene.add(points);
+  }
+
+  private createHierarchicalRingGuides(): void {
+    const rings = [
+      { radius: 4.5, y: 11.5, opacity: 0.14 },
+      { radius: 13.5, y: 4.2, opacity: 0.11 },
+      { radius: 22.5, y: -3.2, opacity: 0.09 },
+      { radius: 31.0, y: -10.5, opacity: 0.07 },
+    ];
+
+    rings.forEach((ring) => {
+      const segs = 96;
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * ring.radius, ring.y, Math.sin(a) * ring.radius));
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: ring.opacity,
+        depthWrite: false,
+      });
+      const loop = new THREE.LineLoop(geo, mat);
+      this.ringsGroup.add(loop);
+    });
+
+    // Subtle central vertical observatory axis line
+    const axisGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, -14, 0),
+      new THREE.Vector3(0, 15, 0),
+    ]);
+    const axisMat = new THREE.LineBasicMaterial({
+      color: 0x64748b,
+      transparent: true,
+      opacity: 0.1,
+      depthWrite: false,
+    });
+    this.ringsGroup.add(new THREE.Line(axisGeo, axisMat));
+  }
+
+  public loadDataset(dataset: RepoDataset): void {
+    this.clearGraph();
+
+    const coreGeom = new THREE.IcosahedronGeometry(1, 2);
+    const collarGeom = new THREE.TorusGeometry(1.38, 0.055, 8, 36);
+    const hitGeom = new THREE.SphereGeometry(1.85, 10, 10);
+    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+    const nodeMap = new Map<string, FileNode>();
+    for (const file of dataset.files) {
+      nodeMap.set(file.id, file);
+    }
+
+    // Build Nodes
+    for (const file of dataset.files) {
+      const colorHex = getExtensionColorHex(file.extension);
+      const baseColor = new THREE.Color(colorHex);
+
+      // Scale gracefully by file size (log10)
+      const logSize = Math.log10(Math.max(file.sizeBytes, 800));
+      const baseScale = THREE.MathUtils.clamp(0.48 + (logSize - 3.0) * 0.34, 0.48, 1.18);
+
+      const group = new THREE.Group();
+      group.position.set(file.position.x, file.position.y, file.position.z);
+
+      const coreMaterial = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        emissive: baseColor,
+        emissiveIntensity: 0.25,
+        roughness: 0.26,
+        metalness: 0.42,
+        transparent: true,
+        opacity: 1,
+      });
+
+      const coreMesh = new THREE.Mesh(coreGeom, coreMaterial);
+      coreMesh.scale.setScalar(baseScale * this.nodeScaleMultiplier);
+      group.add(coreMesh);
+
+      // Architectural hubs (depth 0/1 or high degree) receive a sleek equatorial ring
+      let collarMesh: THREE.Mesh | null = null;
+      let collarMaterial: THREE.MeshStandardMaterial | null = null;
+      const degree = file.incomingIds.length + file.outgoingIds.length;
+      if (file.depth === 0 || degree >= 5) {
+        collarMaterial = new THREE.MeshStandardMaterial({
+          color: 0xe2e8f0,
+          emissive: baseColor,
+          emissiveIntensity: 0.12,
+          roughness: 0.22,
+          metalness: 0.85,
+          transparent: true,
+          opacity: 0.72,
+        });
+        collarMesh = new THREE.Mesh(collarGeom, collarMaterial);
+        collarMesh.rotation.x = Math.PI / 2 - 0.28;
+        collarMesh.scale.setScalar(baseScale * this.nodeScaleMultiplier);
+        group.add(collarMesh);
+      }
+
+      // Dedicated raycast hit mesh on layer 1
+      const hitMesh = new THREE.Mesh(hitGeom, hitMat);
+      hitMesh.layers.set(1);
+      hitMesh.scale.setScalar(Math.max(baseScale * 1.1, 0.85));
+      hitMesh.userData.nodeId = file.id;
+      group.add(hitMesh);
+      this.hitMeshes.push(hitMesh);
+
+      this.nodesGroup.add(group);
+      this.nodeVisuals.set(file.id, {
+        node: file,
+        group,
+        coreMesh,
+        coreMaterial,
+        collarMesh,
+        collarMaterial,
+        hitMesh,
+        baseScale,
+        baseColor,
+        currentOpacity: 1,
+        currentEmissive: 0.25,
+        currentScaleMult: 1,
+      });
+    }
+
+    // Build Directed Curved Edges
+    for (const source of dataset.files) {
+      for (const targetId of source.outgoingIds) {
+        const target = nodeMap.get(targetId);
+        if (!target) continue;
+
+        _vecA.set(source.position.x, source.position.y, source.position.z);
+        _vecB.set(target.position.x, target.position.y, target.position.z);
+        _vecMid.addVectors(_vecA, _vecB).multiplyScalar(0.5);
+
+        // Gentle orbital arc outward and slightly upward for clean separation
+        const dist = _vecA.distanceTo(_vecB);
+        const radialDir = new THREE.Vector3(_vecMid.x, 0, _vecMid.z);
+        if (radialDir.lengthSq() > 0.001) {
+          radialDir.normalize();
+        } else {
+          radialDir.set(1, 0, 0);
+        }
+        const controlPt = _vecMid
+          .clone()
+          .addScaledVector(radialDir, dist * 0.14)
+          .addScaledVector(_upAxis, dist * 0.12);
+
+        const curve = new THREE.QuadraticBezierCurve3(_vecA.clone(), controlPt, _vecB.clone());
+        const points = curve.getPoints(24);
+        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+        const material = new THREE.LineBasicMaterial({
+          color: _colorNeutralEdge.clone(),
+          transparent: true,
+          opacity: this.baseEdgeOpacity,
+          depthWrite: false,
+        });
+
+        const line = new THREE.Line(geometry, material);
+        this.edgesGroup.add(line);
+
+        this.edgeVisuals.push({
+          sourceId: source.id,
+          targetId: target.id,
+          line,
+          material,
+          curve,
+          baseColor: _colorNeutralEdge.clone(),
+          currentOpacity: this.baseEdgeOpacity,
+          currentColor: _colorNeutralEdge.clone(),
+        });
+      }
+    }
+
+    this.selectedNodeId = null;
+    this.hoveredNodeId = null;
+    this.rebuildPulseParticles();
+  }
+
+  private clearGraph(): void {
+    this.nodeVisuals.forEach((nv) => {
+      nv.coreMesh.geometry.dispose();
+      nv.coreMaterial.dispose();
+      if (nv.collarMesh) nv.collarMesh.geometry.dispose();
+      if (nv.collarMaterial) nv.collarMaterial.dispose();
+      nv.hitMesh.geometry.dispose();
+    });
+    this.nodeVisuals.clear();
+    this.hitMeshes = [];
+
+    for (const ev of this.edgeVisuals) {
+      ev.line.geometry.dispose();
+      ev.material.dispose();
+    }
+    this.edgeVisuals = [];
+
+    while (this.nodesGroup.children.length > 0) {
+      this.nodesGroup.remove(this.nodesGroup.children[0]);
+    }
+    while (this.edgesGroup.children.length > 0) {
+      this.edgesGroup.remove(this.edgesGroup.children[0]);
+    }
+    this.clearPulseParticles();
+  }
+
+  private clearPulseParticles(): void {
+    for (const p of this.pulseParticles) {
+      this.pulseGroup.remove(p.mesh);
+    }
+    this.pulseParticles = [];
+  }
+
+  private rebuildPulseParticles(): void {
+    this.clearPulseParticles();
+    const activeFocusId = this.selectedNodeId ?? this.hoveredNodeId;
+    if (!activeFocusId) return;
+
+    for (const edge of this.edgeVisuals) {
+      if (edge.sourceId === activeFocusId) {
+        const mesh = new THREE.Mesh(this.pulseGeometry, this.pulseOutgoingMat);
+        this.pulseGroup.add(mesh);
+        this.pulseParticles.push({ mesh, edge, t: Math.random(), speed: 0.48 });
+      } else if (edge.targetId === activeFocusId) {
+        const mesh = new THREE.Mesh(this.pulseGeometry, this.pulseIncomingMat);
+        this.pulseGroup.add(mesh);
+        this.pulseParticles.push({ mesh, edge, t: Math.random(), speed: 0.48 });
+      }
+    }
+  }
+
+  public setViewMode(mode: ViewMode): void {
+    this.viewMode = mode;
+    if (mode === 'landing') {
+      this.selectedNodeId = null;
+      this.hoveredNodeId = null;
+      this.rebuildPulseParticles();
+      this.resetView();
+    } else {
+      // Smoothly square the constellation rotation back to zero when entering explorer
+      this.resetView();
+    }
+  }
+
+  public setSelectedNode(nodeId: string | null, shouldFly = true): void {
+    if (this.selectedNodeId === nodeId && !shouldFly) return;
+    this.selectedNodeId = nodeId;
+    if (!nodeId) {
+      this.hoveredNodeId = null;
+      this.callbacks.onHoverNode(null, 0, 0);
+      this.callbacks.onProjectedLabels([]);
+    }
+    this.rebuildPulseParticles();
+
+    if (nodeId && shouldFly) {
+      this.flyToNode(nodeId);
+    }
+  }
+
+  public setNodeScale(scale: number): void {
+    this.nodeScaleMultiplier = scale;
+  }
+
+  public setEdgeOpacity(opacity: number): void {
+    this.baseEdgeOpacity = opacity;
+  }
+
+  public flyToNode(nodeId: string): void {
+    const nv = this.nodeVisuals.get(nodeId);
+    if (!nv) return;
+
+    const worldPos = new THREE.Vector3();
+    nv.group.getWorldPosition(worldPos);
+
+    // Offset target slightly to the right in screen space so node sits cleanly left of the Inspector Drawer
+    const radial = new THREE.Vector3(worldPos.x, 0, worldPos.z);
+    if (radial.lengthSq() < 0.01) {
+      radial.set(0, 0, 1);
+    } else {
+      radial.normalize();
+    }
+
+    const viewOffset = radial.clone().multiplyScalar(17.5).add(new THREE.Vector3(5.5, 6.5, 11.5));
+    this.flyTargetLook.copy(worldPos);
+    this.flyTargetPos.copy(worldPos).add(viewOffset);
+    this.isFlying = true;
+  }
+
+  public resetView(): void {
+    this.flyTargetPos.copy(DEFAULT_CAMERA_POS);
+    this.flyTargetLook.copy(DEFAULT_CAMERA_TARGET);
+    this.isFlying = true;
+  }
+
+  private handleResize(): void {
+    if (this.isDisposed) return;
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+  }
+
+  private updatePointerNdc(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    if (this.viewMode !== 'explorer') return;
+    this.pointerDownPos.x = e.clientX;
+    this.pointerDownPos.y = e.clientY;
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    if (this.viewMode !== 'explorer') return;
+    this.lastPointerClient.x = e.clientX;
+    this.lastPointerClient.y = e.clientY;
+
+    const now = performance.now();
+    if (now - this.lastRaycastAt < 32) {
+      // Update tooltip position smoothly even between throttled raycasts
+      if (this.hoveredNodeId) {
+        this.callbacks.onHoverNode(this.hoveredNodeId, e.clientX, e.clientY);
+      }
+      return;
+    }
+    this.lastRaycastAt = now;
+
+    this.updatePointerNdc(e.clientX, e.clientY);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.hitMeshes, false);
+
+    const nextHoverId = hits.length > 0 ? (hits[0].object.userData.nodeId as string) : null;
+    if (nextHoverId !== this.hoveredNodeId) {
+      this.hoveredNodeId = nextHoverId;
+      this.renderer.domElement.style.cursor = nextHoverId ? 'pointer' : 'grab';
+      if (!this.selectedNodeId) {
+        this.rebuildPulseParticles();
+      }
+    }
+    this.callbacks.onHoverNode(this.hoveredNodeId, e.clientX, e.clientY);
+  }
+
+  private handlePointerLeave(): void {
+    if (this.hoveredNodeId !== null) {
+      this.hoveredNodeId = null;
+      this.renderer.domElement.style.cursor = 'grab';
+      this.callbacks.onHoverNode(null, 0, 0);
+      if (!this.selectedNodeId) {
+        this.rebuildPulseParticles();
+      }
+    }
+  }
+
+  private handlePointerUp(e: PointerEvent): void {
+    if (this.viewMode !== 'explorer') return;
+    // Ignore drag gestures
+    const dx = e.clientX - this.pointerDownPos.x;
+    const dy = e.clientY - this.pointerDownPos.y;
+    if (dx * dx + dy * dy > 36) return;
+
+    this.updatePointerNdc(e.clientX, e.clientY);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.hitMeshes, false);
+
+    const clickedId = hits.length > 0 ? (hits[0].object.userData.nodeId as string) : null;
+    this.callbacks.onSelectNode(clickedId);
+  }
+
+  private handleContextLost(e: Event): void {
+    e.preventDefault();
+    this.contextLost = true;
+    this.callbacks.onContextStatusChange?.(true);
+  }
+
+  private handleContextRestored(): void {
+    this.contextLost = false;
+    this.callbacks.onContextStatusChange?.(false);
+    this.scheduleNextFrame();
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.isDisposed || this.contextLost) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => this.tick());
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.isDisposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick(): void {
+    if (this.isDisposed || this.contextLost) return;
+
+    const now = performance.now();
+    const dt = Math.min((now - this.lastTimestamp) / 1000, 0.1);
+    this.lastTimestamp = now;
+
+    // Gentle orbital drift in Landing State; smoothly settle back to 0 rotation in Explorer
+    if (this.viewMode === 'landing') {
+      this.graphGroup.rotation.y += dt * 0.085;
+    } else {
+      this.graphGroup.rotation.y = THREE.MathUtils.damp(this.graphGroup.rotation.y, 0, 5.5, dt);
+    }
+
+    // Smooth exponential camera fly-to
+    if (this.isFlying) {
+      const lambda = 5.2;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.flyTargetPos.x, lambda, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.flyTargetPos.y, lambda, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.flyTargetPos.z, lambda, dt);
+
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.flyTargetLook.x, lambda, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.flyTargetLook.y, lambda, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.flyTargetLook.z, lambda, dt);
+
+      if (
+        this.camera.position.distanceToSquared(this.flyTargetPos) < 0.02 &&
+        this.controls.target.distanceToSquared(this.flyTargetLook) < 0.01
+      ) {
+        this.isFlying = false;
+      }
+    }
+
+    this.controls.update();
+
+    // Determine active blast-radius focus
+    const focusId = this.selectedNodeId ?? this.hoveredNodeId;
+    const focusVisual = focusId ? this.nodeVisuals.get(focusId) : undefined;
+    const neighborSet = new Set<string>();
+    if (focusVisual) {
+      neighborSet.add(focusVisual.node.id);
+      for (const id of focusVisual.node.outgoingIds) neighborSet.add(id);
+      for (const id of focusVisual.node.incomingIds) neighborSet.add(id);
+    }
+
+    const dampSpeed = 9.0;
+    const isDimmedMode = this.viewMode === 'landing';
+
+    // Update Node opacities, emissive glows, and scales
+    this.nodeVisuals.forEach((nv, id) => {
+      let targetOpacity = isDimmedMode ? 0.65 : 1.0;
+      let targetEmissive = 0.25;
+      let targetScaleMult = 1.0;
+
+      if (focusId) {
+        if (id === focusId) {
+          targetOpacity = 1.0;
+          targetEmissive = 0.85;
+          targetScaleMult = 1.24;
+        } else if (neighborSet.has(id)) {
+          targetOpacity = 0.98;
+          targetEmissive = 0.45;
+          targetScaleMult = 1.08;
+        } else {
+          targetOpacity = 0.15;
+          targetEmissive = 0.04;
+          targetScaleMult = 0.92;
+        }
+      } else if (id === this.hoveredNodeId) {
+        targetEmissive = 0.65;
+        targetScaleMult = 1.15;
+      }
+
+      nv.currentOpacity = THREE.MathUtils.damp(nv.currentOpacity, targetOpacity, dampSpeed, dt);
+      nv.currentEmissive = THREE.MathUtils.damp(nv.currentEmissive, targetEmissive, dampSpeed, dt);
+      nv.currentScaleMult = THREE.MathUtils.damp(nv.currentScaleMult, targetScaleMult, dampSpeed, dt);
+
+      nv.coreMaterial.opacity = nv.currentOpacity;
+      nv.coreMaterial.emissiveIntensity = nv.currentEmissive;
+
+      const s = nv.baseScale * this.nodeScaleMultiplier * nv.currentScaleMult;
+      nv.coreMesh.scale.setScalar(s);
+
+      if (nv.collarMesh && nv.collarMaterial) {
+        nv.collarMaterial.opacity = nv.currentOpacity * 0.72;
+        nv.collarMesh.scale.setScalar(s);
+        nv.collarMesh.rotation.z += dt * (id === focusId ? 0.9 : 0.22);
+      }
+    });
+
+    // Update Edge opacities & semantic colors
+    for (const ev of this.edgeVisuals) {
+      let targetOpacity = isDimmedMode ? this.baseEdgeOpacity * 0.55 : this.baseEdgeOpacity;
+      _targetColor.copy(_colorNeutralEdge);
+
+      if (focusId) {
+        if (ev.sourceId === focusId) {
+          targetOpacity = Math.max(0.88, this.baseEdgeOpacity);
+          _targetColor.copy(_colorOutgoing);
+        } else if (ev.targetId === focusId) {
+          targetOpacity = Math.max(0.88, this.baseEdgeOpacity);
+          _targetColor.copy(_colorIncoming);
+        } else {
+          targetOpacity = 0.045;
+        }
+      }
+
+      ev.currentOpacity = THREE.MathUtils.damp(ev.currentOpacity, targetOpacity, dampSpeed, dt);
+      ev.currentColor.lerp(_targetColor, 1 - Math.exp(-dampSpeed * dt));
+      ev.material.opacity = ev.currentOpacity;
+      ev.material.color.copy(ev.currentColor);
+    }
+
+    // Advance directional flow beads along active focused arcs
+    for (const p of this.pulseParticles) {
+      p.t = (p.t + dt * p.speed) % 1;
+      p.edge.curve.getPoint(p.t, p.mesh.position);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+
+    // Project 3D coordinates for focused + direct neighbor labels ONLY
+    this.emitProjectedLabels();
+
+    this.scheduleNextFrame();
+  }
+
+  private emitProjectedLabels(): void {
+    if (this.viewMode !== 'explorer' || !this.selectedNodeId) {
+      return;
+    }
+
+    const selectedVisual = this.nodeVisuals.get(this.selectedNodeId);
+    if (!selectedVisual) {
+      this.callbacks.onProjectedLabels([]);
+      return;
+    }
+
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    const labels: ProjectedLabel[] = [];
+
+    const projectNode = (nv: NodeVisual, role: ProjectedLabel['role'], zOrder: number) => {
+      nv.group.getWorldPosition(_projVec);
+      _projVec.y += nv.baseScale * this.nodeScaleMultiplier * 1.35 + 0.55;
+      _projVec.project(this.camera);
+
+      // Behind camera check
+      if (_projVec.z > 1) return;
+
+      const x = (_projVec.x * 0.5 + 0.5) * width;
+      const y = (-_projVec.y * 0.5 + 0.5) * height;
+
+      if (x < -80 || x > width + 80 || y < -40 || y > height + 40) return;
+
+      labels.push({
+        id: nv.node.id,
+        name: nv.node.name,
+        path: nv.node.path,
+        x,
+        y,
+        role,
+        zOrder,
+      });
+    };
+
+    // Selected node gets z-index boost (30 vs 20 for neighbors)
+    projectNode(selectedVisual, 'selected', 30);
+
+    for (const outId of selectedVisual.node.outgoingIds) {
+      const nv = this.nodeVisuals.get(outId);
+      if (nv) projectNode(nv, 'outgoing', 20);
+    }
+
+    for (const inId of selectedVisual.node.incomingIds) {
+      if (selectedVisual.node.outgoingIds.includes(inId)) continue;
+      const nv = this.nodeVisuals.get(inId);
+      if (nv) projectNode(nv, 'incoming', 20);
+    }
+
+    this.callbacks.onProjectedLabels(labels);
+  }
+
+  public dispose(): void {
+    this.isDisposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('resize', this.boundOnResize);
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointermove', this.boundOnPointerMove);
+    dom.removeEventListener('pointerleave', this.boundOnPointerLeave);
+    dom.removeEventListener('pointerdown', this.boundOnPointerDown);
+    dom.removeEventListener('pointerup', this.boundOnPointerUp);
+    dom.removeEventListener('webglcontextlost', this.boundOnContextLost);
+    dom.removeEventListener('webglcontextrestored', this.boundOnContextRestored);
+
+    this.clearGraph();
+    this.pulseGeometry.dispose();
+    this.pulseOutgoingMat.dispose();
+    this.pulseIncomingMat.dispose();
+    this.envRenderTarget.dispose();
+    this.controls.dispose();
+    this.renderer.dispose();
+  }
+}

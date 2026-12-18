@@ -521,8 +521,9 @@ export class ExplorerHud {
     });
 
     // State A: Folder picker button + Drag/Drop support
-    this.root.querySelector('#folder-pick-btn')?.addEventListener('click', () => {
+    this.folderPickBtn.addEventListener('click', () => {
       if (this.state.isIngesting) return;
+      this.callbacks.onClearIngestionError?.();
       this.folderInput.click();
     });
 
@@ -546,6 +547,7 @@ export class ExplorerHud {
       e.preventDefault();
       this.dropZonePill.classList.remove('border-white/35');
       if (this.state.isIngesting || !e.dataTransfer) return;
+      this.callbacks.onClearIngestionError?.();
       void this.callbacks.onDropLocalItems(e.dataTransfer);
     });
 
@@ -790,10 +792,21 @@ export class ExplorerHud {
       });
     };
 
-    renderNeighborList(this.outgoingListEl, node.outgoingIds, 'No outgoing imports (leaf module)');
-    renderNeighborList(this.incomingListEl, node.incomingIds, 'No incoming dependents (root entrypoint)');
+    renderNeighborList(this.outgoingListEl, node.outgoingIds, 'No internal imports');
+    renderNeighborList(this.incomingListEl, node.incomingIds, 'No dependents found');
 
-    this.codeContentEl.innerHTML = renderHighlightedCode(node.codePreview, node.extension);
+    const MAX_PREVIEW_LINES = 300;
+    const rawLines = node.codePreview.split(/\r\n|\r|\n/);
+    const isTruncated = rawLines.length > MAX_PREVIEW_LINES || node.lineCount > MAX_PREVIEW_LINES;
+    const displayCode =
+      rawLines.length > MAX_PREVIEW_LINES
+        ? rawLines.slice(0, MAX_PREVIEW_LINES).join('\n')
+        : node.codePreview;
+
+    const highlightedHtml = renderHighlightedCode(displayCode, node.extension);
+    this.codeContentEl.innerHTML = isTruncated
+      ? `${highlightedHtml}<div class="mt-3 pt-2.5 border-t border-white/[0.06] text-[11px] font-mono-code text-[#71717A]">Truncated for performance — showing first 300 lines</div>`
+      : highlightedHtml;
     this.syncDrawerTabs();
   }
 

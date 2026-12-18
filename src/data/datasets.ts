@@ -2451,7 +2451,7 @@ export function buildDatasetFromIngestedRepo(
       radius: 0.6,
       depth: 0,
     };
-    const previewLines = file.content.split(/\r\n|\r|\n/).slice(0, 120).join('\n');
+    const previewLines = file.content.split(/\r\n|\r|\n/).slice(0, 300).join('\n');
 
     return {
       id: file.path,

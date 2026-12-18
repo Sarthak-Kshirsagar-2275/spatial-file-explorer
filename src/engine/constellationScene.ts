@@ -24,16 +24,13 @@ export interface ConstellationCallbacks {
 
 interface NodeVisual {
   node: FileNode;
-  group: THREE.Group;
-  coreMesh: THREE.Mesh;
-  coreMaterial: THREE.MeshStandardMaterial;
+  instanceId: number;
   collarMesh: THREE.Mesh | null;
   collarMaterial: THREE.MeshStandardMaterial | null;
   hitMesh: THREE.Mesh;
   baseScale: number;
   baseColor: THREE.Color;
-  currentOpacity: number;
-  currentEmissive: number;
+  currentDimFactor: number;
   currentScaleMult: number;
 }
 
@@ -51,6 +48,11 @@ interface EdgeVisual {
 // Pre-allocated scratch math helpers (Zero GC inside render loop)
 const _projVec = new THREE.Vector3();
 const _targetColor = new THREE.Color();
+const _instanceMatrix = new THREE.Matrix4();
+const _instancePos = new THREE.Vector3();
+const _instanceQuat = new THREE.Quaternion();
+const _instanceScale = new THREE.Vector3();
+const _instanceColor = new THREE.Color();
 const _colorNeutralEdge = new THREE.Color(0x475569);
 const _colorOutgoing = new THREE.Color(0x38bdf8);
 const _colorIncoming = new THREE.Color(0xfbbf24);
@@ -95,6 +97,8 @@ export class ConstellationScene {
   private pulseGroup: THREE.Group;
 
   private nodeVisuals = new Map<string, NodeVisual>();
+  private nodeIdByInstance: string[] = [];
+  private nodeInstancedMesh: THREE.InstancedMesh | null = null;
   private edgeVisuals: EdgeVisual[] = [];
   private hitMeshes: THREE.Mesh[] = [];
   private pulseParticles: { mesh: THREE.Mesh; edge: EdgeVisual; t: number; speed: number }[] = [];
@@ -358,74 +362,79 @@ export class ConstellationScene {
       nodeMap.set(file.id, file);
     }
 
-    // Build Nodes
-    for (const file of dataset.files) {
-      const colorHex = getExtensionColorHex(file.extension);
-      const baseColor = new THREE.Color(colorHex);
-
-      // Scale gracefully by file size (logarithmic)
-      const baseScale = file.radius ?? computeLogNodeRadius(file.sizeBytes);
-
-      const group = new THREE.Group();
-      group.position.set(file.position.x, file.position.y, file.position.z);
-
-      const coreMaterial = new THREE.MeshStandardMaterial({
-        color: baseColor,
-        emissive: baseColor,
-        emissiveIntensity: 0.25,
+    // Build Nodes via single THREE.InstancedMesh (1 draw call for all nodes)
+    const count = dataset.files.length;
+    if (count > 0) {
+      const instancedMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
         roughness: 0.26,
         metalness: 0.42,
-        transparent: true,
-        opacity: 1,
       });
+      const instanced = new THREE.InstancedMesh(coreGeom, instancedMat, count);
+      instanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-      const coreMesh = new THREE.Mesh(coreGeom, coreMaterial);
-      coreMesh.scale.setScalar(baseScale * this.nodeScaleMultiplier);
-      group.add(coreMesh);
+      dataset.files.forEach((file, instanceId) => {
+        const colorHex = getExtensionColorHex(file.extension);
+        const baseColor = new THREE.Color(colorHex);
+        const baseScale = file.radius ?? computeLogNodeRadius(file.sizeBytes);
 
-      // Architectural hubs (depth 0/1 or high degree) receive a sleek equatorial ring
-      let collarMesh: THREE.Mesh | null = null;
-      let collarMaterial: THREE.MeshStandardMaterial | null = null;
-      const degree = file.incomingIds.length + file.outgoingIds.length;
-      if (file.depth === 0 || degree >= 5) {
-        collarMaterial = new THREE.MeshStandardMaterial({
-          color: 0xe2e8f0,
-          emissive: baseColor,
-          emissiveIntensity: 0.12,
-          roughness: 0.22,
-          metalness: 0.85,
-          transparent: true,
-          opacity: 0.72,
+        _instancePos.set(file.position.x, file.position.y, file.position.z);
+        _instanceScale.setScalar(baseScale * this.nodeScaleMultiplier);
+        _instanceMatrix.compose(_instancePos, _instanceQuat, _instanceScale);
+        instanced.setMatrixAt(instanceId, _instanceMatrix);
+        instanced.setColorAt(instanceId, baseColor);
+
+        this.nodeIdByInstance.push(file.id);
+
+        // Architectural hubs (depth 0 or high degree) receive a sleek equatorial ring
+        let collarMesh: THREE.Mesh | null = null;
+        let collarMaterial: THREE.MeshStandardMaterial | null = null;
+        const degree = file.incomingIds.length + file.outgoingIds.length;
+        if (file.depth === 0 || degree >= 5) {
+          collarMaterial = new THREE.MeshStandardMaterial({
+            color: 0xe2e8f0,
+            emissive: baseColor,
+            emissiveIntensity: 0.12,
+            roughness: 0.22,
+            metalness: 0.85,
+            transparent: true,
+            opacity: 0.72,
+          });
+          collarMesh = new THREE.Mesh(collarGeom, collarMaterial);
+          collarMesh.position.copy(_instancePos);
+          collarMesh.rotation.x = Math.PI / 2 - 0.28;
+          collarMesh.scale.setScalar(baseScale * this.nodeScaleMultiplier);
+          this.nodesGroup.add(collarMesh);
+        }
+
+        // Dedicated raycast hit mesh on layer 1 (replaced by instanceId raycasting next)
+        const hitMesh = new THREE.Mesh(hitGeom, hitMat);
+        hitMesh.layers.set(1);
+        hitMesh.position.copy(_instancePos);
+        hitMesh.scale.setScalar(Math.max(baseScale * 1.1, 0.85));
+        hitMesh.userData.nodeId = file.id;
+        this.nodesGroup.add(hitMesh);
+        this.hitMeshes.push(hitMesh);
+
+        this.nodeVisuals.set(file.id, {
+          node: file,
+          instanceId,
+          collarMesh,
+          collarMaterial,
+          hitMesh,
+          baseScale,
+          baseColor,
+          currentDimFactor: 1,
+          currentScaleMult: 1,
         });
-        collarMesh = new THREE.Mesh(collarGeom, collarMaterial);
-        collarMesh.rotation.x = Math.PI / 2 - 0.28;
-        collarMesh.scale.setScalar(baseScale * this.nodeScaleMultiplier);
-        group.add(collarMesh);
-      }
-
-      // Dedicated raycast hit mesh on layer 1
-      const hitMesh = new THREE.Mesh(hitGeom, hitMat);
-      hitMesh.layers.set(1);
-      hitMesh.scale.setScalar(Math.max(baseScale * 1.1, 0.85));
-      hitMesh.userData.nodeId = file.id;
-      group.add(hitMesh);
-      this.hitMeshes.push(hitMesh);
-
-      this.nodesGroup.add(group);
-      this.nodeVisuals.set(file.id, {
-        node: file,
-        group,
-        coreMesh,
-        coreMaterial,
-        collarMesh,
-        collarMaterial,
-        hitMesh,
-        baseScale,
-        baseColor,
-        currentOpacity: 1,
-        currentEmissive: 0.25,
-        currentScaleMult: 1,
       });
+
+      instanced.instanceMatrix.needsUpdate = true;
+      if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
+      this.nodeInstancedMesh = instanced;
+      this.nodesGroup.add(instanced);
+    } else {
+      coreGeom.dispose();
     }
 
     // Build Directed Curved Edges
@@ -483,14 +492,19 @@ export class ConstellationScene {
   }
 
   private clearGraph(): void {
+    if (this.nodeInstancedMesh) {
+      this.nodeInstancedMesh.geometry.dispose();
+      (this.nodeInstancedMesh.material as THREE.Material).dispose();
+      this.nodeInstancedMesh.dispose();
+      this.nodeInstancedMesh = null;
+    }
     this.nodeVisuals.forEach((nv) => {
-      nv.coreMesh.geometry.dispose();
-      nv.coreMaterial.dispose();
       if (nv.collarMesh) nv.collarMesh.geometry.dispose();
       if (nv.collarMaterial) nv.collarMaterial.dispose();
       nv.hitMesh.geometry.dispose();
     });
     this.nodeVisuals.clear();
+    this.nodeIdByInstance = [];
     this.hitMeshes = [];
 
     for (const ev of this.edgeVisuals) {
@@ -573,8 +587,8 @@ export class ConstellationScene {
     const nv = this.nodeVisuals.get(nodeId);
     if (!nv) return;
 
-    const worldPos = new THREE.Vector3();
-    nv.group.getWorldPosition(worldPos);
+    const worldPos = new THREE.Vector3(nv.node.position.x, nv.node.position.y, nv.node.position.z);
+    worldPos.applyMatrix4(this.graphGroup.matrixWorld);
 
     // Offset target slightly to the right in screen space so node sits cleanly left of the Inspector Drawer
     const radial = new THREE.Vector3(worldPos.x, 0, worldPos.z);
@@ -764,47 +778,67 @@ export class ConstellationScene {
     const dampSpeed = 9.0;
     const isDimmedMode = this.viewMode === 'landing';
 
-    // Update Node opacities, emissive glows, and scales
+    // Update InstancedMesh node transforms & colors
+    let matrixDirty = false;
+    let colorDirty = false;
+
     this.nodeVisuals.forEach((nv, id) => {
-      let targetOpacity = isDimmedMode ? 0.65 : 1.0;
-      let targetEmissive = 0.25;
+      let targetDim = isDimmedMode ? 0.65 : 1.0;
       let targetScaleMult = 1.0;
 
       if (focusId) {
         if (id === focusId) {
-          targetOpacity = 1.0;
-          targetEmissive = 0.85;
+          targetDim = 1.25;
           targetScaleMult = 1.24;
         } else if (neighborSet.has(id)) {
-          targetOpacity = 0.98;
-          targetEmissive = 0.45;
+          targetDim = 1.05;
           targetScaleMult = 1.08;
         } else {
-          targetOpacity = 0.15;
-          targetEmissive = 0.04;
+          targetDim = 0.2;
           targetScaleMult = 0.92;
         }
       } else if (id === this.hoveredNodeId) {
-        targetEmissive = 0.65;
+        targetDim = 1.2;
         targetScaleMult = 1.15;
       }
 
-      nv.currentOpacity = THREE.MathUtils.damp(nv.currentOpacity, targetOpacity, dampSpeed, dt);
-      nv.currentEmissive = THREE.MathUtils.damp(nv.currentEmissive, targetEmissive, dampSpeed, dt);
+      const prevDim = nv.currentDimFactor;
+      const prevScale = nv.currentScaleMult;
+
+      nv.currentDimFactor = THREE.MathUtils.damp(nv.currentDimFactor, targetDim, dampSpeed, dt);
       nv.currentScaleMult = THREE.MathUtils.damp(nv.currentScaleMult, targetScaleMult, dampSpeed, dt);
 
-      nv.coreMaterial.opacity = nv.currentOpacity;
-      nv.coreMaterial.emissiveIntensity = nv.currentEmissive;
-
       const s = nv.baseScale * this.nodeScaleMultiplier * nv.currentScaleMult;
-      nv.coreMesh.scale.setScalar(s);
+
+      if (this.nodeInstancedMesh) {
+        if (Math.abs(nv.currentScaleMult - prevScale) > 0.0005 || this.nodeScaleMultiplier !== 1) {
+          _instancePos.set(nv.node.position.x, nv.node.position.y, nv.node.position.z);
+          _instanceScale.setScalar(s);
+          _instanceMatrix.compose(_instancePos, _instanceQuat, _instanceScale);
+          this.nodeInstancedMesh.setMatrixAt(nv.instanceId, _instanceMatrix);
+          matrixDirty = true;
+        }
+
+        if (Math.abs(nv.currentDimFactor - prevDim) > 0.0005) {
+          _instanceColor.copy(nv.baseColor).multiplyScalar(nv.currentDimFactor);
+          this.nodeInstancedMesh.setColorAt(nv.instanceId, _instanceColor);
+          colorDirty = true;
+        }
+      }
 
       if (nv.collarMesh && nv.collarMaterial) {
-        nv.collarMaterial.opacity = nv.currentOpacity * 0.72;
+        nv.collarMaterial.opacity = Math.min(1, nv.currentDimFactor) * 0.72;
         nv.collarMesh.scale.setScalar(s);
         nv.collarMesh.rotation.z += dt * (id === focusId ? 0.9 : 0.22);
       }
     });
+
+    if (this.nodeInstancedMesh) {
+      if (matrixDirty) this.nodeInstancedMesh.instanceMatrix.needsUpdate = true;
+      if (colorDirty && this.nodeInstancedMesh.instanceColor) {
+        this.nodeInstancedMesh.instanceColor.needsUpdate = true;
+      }
+    }
 
     // Update Edge opacities & semantic colors
     for (const ev of this.edgeVisuals) {
@@ -859,7 +893,8 @@ export class ConstellationScene {
     const labels: ProjectedLabel[] = [];
 
     const projectNode = (nv: NodeVisual, role: ProjectedLabel['role'], zOrder: number) => {
-      nv.group.getWorldPosition(_projVec);
+      _projVec.set(nv.node.position.x, nv.node.position.y, nv.node.position.z);
+      _projVec.applyMatrix4(this.graphGroup.matrixWorld);
       _projVec.y += nv.baseScale * this.nodeScaleMultiplier * 1.35 + 0.55;
       _projVec.project(this.camera);
 

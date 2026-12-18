@@ -5,7 +5,10 @@ import { ProjectedLabel } from '../engine/constellationScene.ts';
 
 export interface HudCallbacks {
   onSelectSampleRepo: (repoId: string) => void;
-  onSubmitCustomRepo: (rawInput: string, droppedPaths?: string[]) => void;
+  onSubmitGithubUrl: (rawInput: string) => void | Promise<void>;
+  onSelectLocalFolder: (files: File[]) => void | Promise<void>;
+  onDropLocalItems: (dataTransfer: DataTransfer) => void | Promise<void>;
+  onClearIngestionError?: () => void;
   onReturnToLanding: () => void;
   onSelectNode: (nodeId: string | null, shouldFly?: boolean) => void;
   onResetView: () => void;
@@ -38,6 +41,8 @@ export class ExplorerHud {
   private urlInput!: HTMLInputElement;
   private folderInput!: HTMLInputElement;
   private dropZonePill!: HTMLElement;
+  private repoSubmitBtn!: HTMLButtonElement;
+  private ingestionStatusEl!: HTMLElement;
 
   private explorerChrome!: HTMLElement;
   private breadcrumbRepoEl!: HTMLElement;
@@ -156,6 +161,8 @@ export class ExplorerHud {
               Explore
             </button>
           </div>
+
+          <p id="ingestion-status" class="hidden mt-3 text-xs text-rose-400 font-mono-code max-w-md"></p>
 
           <!-- Sample Repo Quick Chips -->
           <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs">
@@ -434,6 +441,8 @@ export class ExplorerHud {
     this.urlInput = this.root.querySelector('#repo-url-input')!;
     this.folderInput = this.root.querySelector('#folder-input')!;
     this.dropZonePill = this.root.querySelector('#drop-zone-pill')!;
+    this.repoSubmitBtn = this.root.querySelector('#repo-submit-btn')!;
+    this.ingestionStatusEl = this.root.querySelector('#ingestion-status')!;
 
     this.explorerChrome = this.root.querySelector('#explorer-chrome')!;
     this.breadcrumbRepoEl = this.root.querySelector('#breadcrumb-repo')!;
@@ -491,11 +500,17 @@ export class ExplorerHud {
 
     // State A: URL Submit via button or Enter
     const submitUrl = () => {
+      if (this.state.isIngesting) return;
       const val = this.urlInput.value.trim();
-      this.callbacks.onSubmitCustomRepo(val || 'custom-repo');
+      void this.callbacks.onSubmitGithubUrl(val);
     };
 
-    this.root.querySelector('#repo-submit-btn')?.addEventListener('click', submitUrl);
+    this.repoSubmitBtn.addEventListener('click', submitUrl);
+    this.urlInput.addEventListener('input', () => {
+      if (this.state.ingestionError) {
+        this.callbacks.onClearIngestionError?.();
+      }
+    });
     this.urlInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -505,16 +520,14 @@ export class ExplorerHud {
 
     // State A: Folder picker button + Drag/Drop support
     this.root.querySelector('#folder-pick-btn')?.addEventListener('click', () => {
+      if (this.state.isIngesting) return;
       this.folderInput.click();
     });
 
     this.folderInput.addEventListener('change', () => {
       const files = Array.from(this.folderInput.files || []);
       if (files.length === 0) return;
-      const firstRel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || files[0].name;
-      const rootFolder = firstRel.split('/')[0] || 'local-folder';
-      const paths = files.map((f) => (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
-      this.callbacks.onSubmitCustomRepo(rootFolder, paths);
+      void this.callbacks.onSelectLocalFolder(files);
       this.folderInput.value = '';
     });
 
@@ -530,12 +543,8 @@ export class ExplorerHud {
     this.landingOverlay.addEventListener('drop', (e) => {
       e.preventDefault();
       this.dropZonePill.classList.remove('border-white/35');
-      const files = Array.from(e.dataTransfer?.files || []);
-      if (files.length > 0) {
-        const names = files.map((f) => f.name);
-        const label = names.length === 1 ? names[0].replace(/\.[^.]+$/, '') : 'dropped-workspace';
-        this.callbacks.onSubmitCustomRepo(label, names);
-      }
+      if (this.state.isIngesting || !e.dataTransfer) return;
+      void this.callbacks.onDropLocalItems(e.dataTransfer);
     });
 
     // State B: Top-left breadcrumb return to State A
@@ -671,6 +680,18 @@ export class ExplorerHud {
     } else {
       this.landingOverlay.classList.add('opacity-0', 'pointer-events-none');
       this.explorerChrome.classList.remove('opacity-0');
+    }
+
+    // Ingestion loading & error feedback in State A
+    this.repoSubmitBtn.disabled = this.state.isIngesting;
+    this.repoSubmitBtn.textContent = this.state.isIngesting ? 'Loading…' : 'Explore';
+    this.repoSubmitBtn.classList.toggle('opacity-60', this.state.isIngesting);
+    if (this.state.ingestionError) {
+      this.ingestionStatusEl.textContent = this.state.ingestionError;
+      this.ingestionStatusEl.classList.remove('hidden');
+    } else {
+      this.ingestionStatusEl.textContent = '';
+      this.ingestionStatusEl.classList.add('hidden');
     }
 
     // Breadcrumb

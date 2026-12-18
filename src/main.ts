@@ -23,7 +23,7 @@ function bootstrap(): void {
   appRoot.appendChild(canvasHost);
   appRoot.appendChild(hudHost);
 
-  const store = new AppStore('three.js');
+  const store = new AppStore('kanapath');
   let hud: ExplorerHud;
 
   const sceneEngine = new ConstellationScene(canvasHost, {
@@ -54,6 +54,7 @@ function bootstrap(): void {
   }
 
   function handleIngestedRepository(ingested: IngestedRepository): void {
+    store.setIngestionStatus(true, null, 'Resolving imports...');
     const graph = buildDependencyGraph(ingested.files);
 
     console.info('[Spatial File Explorer] Ingested repository:', {
@@ -75,30 +76,37 @@ function bootstrap(): void {
     enterExplorerWithDataset(dataset);
   }
 
-  async function runIngestion(task: () => Promise<IngestedRepository>): Promise<void> {
-    store.setIngestionStatus(true, null);
+  async function runIngestion(
+    task: (onProgress: (message: string) => void) => Promise<IngestedRepository>,
+  ): Promise<void> {
+    if (store.getState().isIngesting) return;
+    store.setIngestionStatus(true, null, 'Starting...');
     try {
-      const ingested = await task();
+      const ingested = await task((message) => {
+        store.setIngestionStatus(true, null, message);
+      });
       handleIngestedRepository(ingested);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Unable to ingest repository. Please try again.';
       console.error('[Spatial File Explorer] Ingestion failed:', err);
-      store.setIngestionStatus(false, message);
+      store.setIngestionStatus(false, message, null);
     }
   }
 
   hud = new ExplorerHud(hudHost, store.getDataset(), store.getState(), {
     onSelectSampleRepo: (repoId) => {
-      const ds = SAMPLE_REPOS[repoId] || SAMPLE_REPOS['three.js'];
+      if (store.getState().isIngesting) return;
+      store.setIngestionStatus(false, null, null);
+      const ds = SAMPLE_REPOS[repoId] || SAMPLE_REPOS['kanapath'];
       enterExplorerWithDataset(ds);
     },
     onSubmitGithubUrl: (rawInput) =>
-      runIngestion(() => ingestGithubRepository(rawInput)),
+      runIngestion((onProgress) => ingestGithubRepository(rawInput, onProgress)),
     onSelectLocalFolder: (files) =>
-      runIngestion(() => ingestLocalFileList(files)),
+      runIngestion((onProgress) => ingestLocalFileList(files, onProgress)),
     onDropLocalItems: (dataTransfer) =>
-      runIngestion(() => ingestLocalDataTransfer(dataTransfer)),
+      runIngestion((onProgress) => ingestLocalDataTransfer(dataTransfer, onProgress)),
     onClearIngestionError: () => {
       if (store.getState().ingestionError) {
         store.setIngestionStatus(false, null);

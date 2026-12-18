@@ -8,8 +8,8 @@ export class AppStore {
   private dataset: RepoDataset;
   private listeners = new Set<StoreListener>();
 
-  constructor(initialRepoId = 'three.js') {
-    const initialDataset = SAMPLE_REPOS[initialRepoId] || SAMPLE_REPOS['three.js'];
+  constructor(initialRepoId = 'kanapath') {
+    const initialDataset = SAMPLE_REPOS[initialRepoId] || SAMPLE_REPOS['kanapath'];
     this.dataset = initialDataset;
     this.state = {
       viewMode: 'landing',
@@ -22,6 +22,7 @@ export class AppStore {
       nodeScale: 1.0,
       edgeOpacity: 0.24,
       isIngesting: false,
+      ingestionProgress: null,
       ingestionError: null,
     };
   }
@@ -67,6 +68,7 @@ export class AppStore {
     this.state.isSearchOpen = false;
     this.state.openPopover = 'none';
     this.state.isIngesting = false;
+    this.state.ingestionProgress = null;
     this.state.ingestionError = null;
     this.notify();
   }
@@ -78,6 +80,7 @@ export class AppStore {
     this.state.isSearchOpen = false;
     this.state.openPopover = 'none';
     this.state.isIngesting = false;
+    this.state.ingestionProgress = null;
     this.state.ingestionError = null;
     this.notify();
   }
@@ -108,9 +111,14 @@ export class AppStore {
     this.state.edgeOpacity = opacity;
   }
 
-  public setIngestionStatus(isIngesting: boolean, error: string | null = null): void {
+  public setIngestionStatus(
+    isIngesting: boolean,
+    error: string | null = null,
+    progress: string | null = null,
+  ): void {
     this.state.isIngesting = isIngesting;
     this.state.ingestionError = error;
+    this.state.ingestionProgress = progress;
     this.notify();
   }
 }

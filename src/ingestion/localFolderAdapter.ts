@@ -100,6 +100,7 @@ function stripRootPrefix(paths: CollectedLocalFile[]): {
 async function readCollectedFiles(
   label: string,
   items: CollectedLocalFile[],
+  onProgress?: (message: string) => void,
 ): Promise<IngestedRepository> {
   if (items.length === 0) {
     throw new Error(
@@ -107,9 +108,17 @@ async function readCollectedFiles(
     );
   }
 
+  let completed = 0;
+  const total = items.length;
+  onProgress?.(`Reading 0 / ${total} files...`);
+
   const records: NormalizedFileRecord[] = await Promise.all(
     items.map(async ({ relativePath, file }) => {
       const content = await file.text();
+      completed += 1;
+      if (completed === total || completed % 10 === 0) {
+        onProgress?.(`Reading ${completed} / ${total} files...`);
+      }
       return normalizeFileRecord(relativePath, content, file.size);
     }),
   );
@@ -125,7 +134,11 @@ async function readCollectedFiles(
 /**
  * Ingests files selected via `<input type="file" webkitdirectory />`.
  */
-export async function ingestLocalFileList(files: File[]): Promise<IngestedRepository> {
+export async function ingestLocalFileList(
+  files: File[],
+  onProgress?: (message: string) => void,
+): Promise<IngestedRepository> {
+  onProgress?.('Scanning folder...');
   const candidates: CollectedLocalFile[] = [];
 
   for (const file of files) {
@@ -138,7 +151,7 @@ export async function ingestLocalFileList(files: File[]): Promise<IngestedReposi
   }
 
   const { label, items } = stripRootPrefix(candidates);
-  return readCollectedFiles(label, items);
+  return readCollectedFiles(label, items, onProgress);
 }
 
 /**
@@ -147,7 +160,9 @@ export async function ingestLocalFileList(files: File[]): Promise<IngestedReposi
  */
 export async function ingestLocalDataTransfer(
   dataTransfer: DataTransfer,
+  onProgress?: (message: string) => void,
 ): Promise<IngestedRepository> {
+  onProgress?.('Scanning folder...');
   const items = Array.from(dataTransfer.items || []);
   const entries = items
     .map((item) =>
@@ -156,7 +171,7 @@ export async function ingestLocalDataTransfer(
     .filter((entry): entry is FileSystemEntry => entry !== null);
 
   if (entries.length === 0) {
-    return ingestLocalFileList(Array.from(dataTransfer.files || []));
+    return ingestLocalFileList(Array.from(dataTransfer.files || []), onProgress);
   }
 
   const collected: CollectedLocalFile[] = [];
@@ -166,5 +181,5 @@ export async function ingestLocalDataTransfer(
   }
 
   const { label, items: normalizedItems } = stripRootPrefix(collected);
-  return readCollectedFiles(label, normalizedItems);
+  return readCollectedFiles(label, normalizedItems, onProgress);
 }

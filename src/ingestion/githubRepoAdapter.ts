@@ -139,9 +139,13 @@ async function mapWithConcurrency<T, R>(
  * Fetches a public GitHub repository's file tree (trying `main`, then `master`)
  * and downloads raw source file contents via `raw.githubusercontent.com`.
  */
-export async function ingestGithubRepository(rawInput: string): Promise<IngestedRepository> {
+export async function ingestGithubRepository(
+  rawInput: string,
+  onProgress?: (message: string) => void,
+): Promise<IngestedRepository> {
   const { owner, repo } = parseGithubRepoUrl(rawInput);
 
+  onProgress?.('Fetching tree...');
   let resolvedBranch = 'main';
   let treeAttempt = await fetchTreeForBranch(owner, repo, 'main');
 
@@ -178,11 +182,19 @@ export async function ingestGithubRepository(rawInput: string): Promise<Ingested
     );
   }
 
+  let completed = 0;
+  const total = sourceEntries.length;
+  onProgress?.(`Reading 0 / ${total} files...`);
+
   const files: NormalizedFileRecord[] = await mapWithConcurrency(
     sourceEntries,
     FETCH_CONCURRENCY,
     async (entry) => {
       const content = await fetchRawFileContent(owner, repo, resolvedBranch, entry.path);
+      completed += 1;
+      if (completed === total || completed % 5 === 0) {
+        onProgress?.(`Reading ${completed} / ${total} files...`);
+      }
       return normalizeFileRecord(entry.path, content, entry.size);
     },
   );

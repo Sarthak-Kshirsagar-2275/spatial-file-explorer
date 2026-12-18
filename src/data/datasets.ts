@@ -1937,24 +1937,463 @@ const SYLLABUS_CLEAN_SPECS = SYLLABUS_SPECS.map((s) => ({
   outgoingIds: s.outgoingIds.filter((id) => SYLLABUS_VALID_IDS.has(id)),
 }));
 
+const KANAPATH_SPECS: RawFileSpec[] = [
+  {
+    id: 'kp_main',
+    path: 'app/src/main/java/com/kanapath/app/MainActivity.kt',
+    extension: 'ts',
+    sizeBytes: 4280,
+    lineCount: 132,
+    depth: 0,
+    outgoingIds: ['kp_app', 'kp_container', 'kp_repo'],
+    codePreview: `package com.kanapath.app
+
+class MainActivity : ComponentActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    val container = (application as KanaPathApplication).container
+    setContent { KanaPathTheme { KanaPathNavHost(container.curriculumRepository) } }
+  }
+}`,
+  },
+  {
+    id: 'kp_app',
+    path: 'app/src/main/java/com/kanapath/app/KanaPathApplication.kt',
+    extension: 'ts',
+    sizeBytes: 1840,
+    lineCount: 54,
+    depth: 1,
+    outgoingIds: ['kp_container'],
+    codePreview: `class KanaPathApplication : Application() {
+  lateinit var container: AppContainer
+  override fun onCreate() {
+    super.onCreate()
+    container = AppContainer(this)
+  }
+}`,
+  },
+  {
+    id: 'kp_container',
+    path: 'app/src/main/java/com/kanapath/app/di/AppContainer.kt',
+    extension: 'ts',
+    sizeBytes: 2910,
+    lineCount: 86,
+    depth: 1,
+    outgoingIds: ['kp_repo', 'kp_store', 'kp_audio', 'kp_srs'],
+    codePreview: `class AppContainer(context: Context) {
+  private val progressStore = ProgressDataStore(context)
+  val audioManager = JapaneseAudioManager(context)
+  val srsScheduler = SrsScheduler()
+  val curriculumRepository = JapaneseCurriculumRepository(progressStore)
+}`,
+  },
+  {
+    id: 'kp_repo',
+    path: 'app/src/main/java/com/kanapath/app/data/repository/JapaneseCurriculumRepository.kt',
+    extension: 'ts',
+    sizeBytes: 5640,
+    lineCount: 174,
+    depth: 1,
+    outgoingIds: ['kp_catalog', 'kp_loader', 'kp_store', 'kp_models'],
+    codePreview: `class JapaneseCurriculumRepository(private val store: ProgressDataStore) {
+  fun loadUnits(): List<CurriculumUnit> = CurriculumJsonLoader.parseUnits()
+  fun getCharactersForUnit(unitId: Int): List<KanaItem> = CharacterCatalog.forUnit(unitId)
+}`,
+  },
+  {
+    id: 'kp_srs',
+    path: 'app/src/main/java/com/kanapath/app/domain/srs/SrsScheduler.kt',
+    extension: 'ts',
+    sizeBytes: 3420,
+    lineCount: 108,
+    depth: 2,
+    outgoingIds: ['kp_models'],
+    codePreview: `class SrsScheduler {
+  fun scheduleNextReview(card: ReviewCard, quality: Int): ReviewCard {
+    val interval = if (quality < 3) 1 else (card.intervalDays * card.easeFactor).toInt()
+    return card.copy(intervalDays = interval)
+  }
+}`,
+  },
+  {
+    id: 'kp_tracing',
+    path: 'app/src/main/java/com/kanapath/app/domain/tracing/CharacterTemplates.kt',
+    extension: 'ts',
+    sizeBytes: 6120,
+    lineCount: 192,
+    depth: 2,
+    outgoingIds: ['kp_models', 'kp_catalog'],
+    codePreview: `object CharacterTemplates {
+  fun strokesFor(glyph: String): List<StrokePath> = templates[glyph].orEmpty()
+}`,
+  },
+  {
+    id: 'kp_catalog',
+    path: 'app/src/main/java/com/kanapath/app/data/curriculum/CharacterCatalog.kt',
+    extension: 'ts',
+    sizeBytes: 8340,
+    lineCount: 248,
+    depth: 2,
+    outgoingIds: ['kp_units46', 'kp_models'],
+    codePreview: `object CharacterCatalog {
+  val hiragana = listOf("あ", "い", "う", "え", "お")
+  fun forUnit(unitId: Int): List<KanaItem> = allItems.filter { it.unitId == unitId }
+}`,
+  },
+  {
+    id: 'kp_units46',
+    path: 'app/src/main/java/com/kanapath/app/data/curriculum/Unit4To6Curriculum.kt',
+    extension: 'ts',
+    sizeBytes: 4980,
+    lineCount: 146,
+    depth: 3,
+    outgoingIds: ['kp_models'],
+    codePreview: `object Unit4To6Curriculum {
+  val units: List<CurriculumUnit> = listOf(unit4, unit5, unit6)
+}`,
+  },
+  {
+    id: 'kp_loader',
+    path: 'app/src/main/java/com/kanapath/app/data/curriculum/CurriculumJsonLoader.kt',
+    extension: 'ts',
+    sizeBytes: 3150,
+    lineCount: 94,
+    depth: 2,
+    outgoingIds: ['kp_models'],
+    codePreview: `object CurriculumJsonLoader {
+  fun parseUnits(): List<CurriculumUnit> = emptyList()
+}`,
+  },
+  {
+    id: 'kp_store',
+    path: 'app/src/main/java/com/kanapath/app/data/local/ProgressDataStore.kt',
+    extension: 'ts',
+    sizeBytes: 2760,
+    lineCount: 82,
+    depth: 2,
+    outgoingIds: ['kp_models'],
+    codePreview: `class ProgressDataStore(private val context: Context) {
+  suspend fun saveMastery(unitId: Int, score: Float) { /* DataStore write */ }
+}`,
+  },
+  {
+    id: 'kp_audio',
+    path: 'app/src/main/java/com/kanapath/app/audio/JapaneseAudioManager.kt',
+    extension: 'ts',
+    sizeBytes: 2490,
+    lineCount: 74,
+    depth: 2,
+    outgoingIds: [],
+    codePreview: `class JapaneseAudioManager(private val context: Context) {
+  fun speakKana(kana: String) { /* Android TextToSpeech ja-JP */ }
+}`,
+  },
+  {
+    id: 'kp_models',
+    path: 'app/src/main/java/com/kanapath/app/data/model/CurriculumModels.kt',
+    extension: 'ts',
+    sizeBytes: 2140,
+    lineCount: 68,
+    depth: 3,
+    outgoingIds: [],
+    codePreview: `data class KanaItem(val glyph: String, val romaji: String, val unitId: Int)
+data class CurriculumUnit(val id: Int, val title: String, val level: String)`,
+  },
+  {
+    id: 'kp_test',
+    path: 'app/src/androidTest/java/com/kanapath/app/ui/KanaPathUiTest.kt',
+    extension: 'ts',
+    sizeBytes: 2980,
+    lineCount: 88,
+    depth: 3,
+    outgoingIds: ['kp_main'],
+    codePreview: `class KanaPathUiTest {
+  @Test fun launchesHomeCurriculumDeck() { /* Compose UI test */ }
+}`,
+  },
+];
+
+const VIBECLEAN_SPECS: RawFileSpec[] = [
+  {
+    id: 'vc_main',
+    path: 'android/app/src/main/java/com/vibeclean/app/MainActivity.kt',
+    extension: 'ts',
+    sizeBytes: 3820,
+    lineCount: 118,
+    depth: 0,
+    outgoingIds: ['vc_nav', 'vc_vm', 'vc_theme'],
+    codePreview: `class MainActivity : ComponentActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    setContent { VibeCleanTheme { VibeCleanNavHost() } }
+  }
+}`,
+  },
+  {
+    id: 'vc_nav',
+    path: 'android/app/src/main/java/com/vibeclean/app/presentation/navigation/VibeCleanNavHost.kt',
+    extension: 'ts',
+    sizeBytes: 4410,
+    lineCount: 134,
+    depth: 1,
+    outgoingIds: ['vc_perm', 'vc_album', 'vc_swipe', 'vc_trash', 'vc_vm'],
+    codePreview: `@Composable fun VibeCleanNavHost(viewModel: VibeCleanViewModel) {
+  NavHost(navController, startDestination = "permissions") { /* routes */ }
+}`,
+  },
+  {
+    id: 'vc_vm',
+    path: 'android/app/src/main/java/com/vibeclean/app/presentation/state/VibeCleanViewModel.kt',
+    extension: 'ts',
+    sizeBytes: 6290,
+    lineCount: 188,
+    depth: 1,
+    outgoingIds: ['vc_filter', 'vc_repo', 'vc_models'],
+    codePreview: `class VibeCleanViewModel(private val filterPhotos: FilterPhotosUseCase) : ViewModel() {
+  fun swipeLeftTrash(photoId: Long) { /* queue deletion */ }
+  fun swipeRightKeep(photoId: Long) { /* persist kept photo */ }
+}`,
+  },
+  {
+    id: 'vc_swipe',
+    path: 'android/app/src/main/java/com/vibeclean/app/presentation/screens/SwipeDeckScreen.kt',
+    extension: 'ts',
+    sizeBytes: 5720,
+    lineCount: 172,
+    depth: 2,
+    outgoingIds: ['vc_vm', 'vc_models', 'vc_theme'],
+    codePreview: `@Composable fun SwipeDeckScreen(state: DeckUiState, onKeep: (Long) -> Unit, onTrash: (Long) -> Unit) {
+  /* Gesture-driven photo card stack */
+}`,
+  },
+  {
+    id: 'vc_album',
+    path: 'android/app/src/main/java/com/vibeclean/app/presentation/screens/AlbumPickerScreen.kt',
+    extension: 'ts',
+    sizeBytes: 3340,
+    lineCount: 102,
+    depth: 2,
+    outgoingIds: ['vc_vm', 'vc_models'],
+    codePreview: `@Composable fun AlbumPickerScreen(albums: List<PhotoAlbum>, onSelect: (String) -> Unit) {
+  /* MediaStore album grid */
+}`,
+  },
+  {
+    id: 'vc_trash',
+    path: 'android/app/src/main/java/com/vibeclean/app/presentation/screens/TrashReviewScreen.kt',
+    extension: 'ts',
+    sizeBytes: 3910,
+    lineCount: 120,
+    depth: 2,
+    outgoingIds: ['vc_vm', 'vc_models'],
+    codePreview: `@Composable fun TrashReviewScreen(pending: List<PhotoAsset>, onConfirmDelete: () -> Unit) {
+  /* Scoped storage batch delete confirmation */
+}`,
+  },
+  {
+    id: 'vc_perm',
+    path: 'android/app/src/main/java/com/vibeclean/app/presentation/screens/PermissionGateScreen.kt',
+    extension: 'ts',
+    sizeBytes: 2540,
+    lineCount: 78,
+    depth: 2,
+    outgoingIds: ['vc_theme'],
+    codePreview: `@Composable fun PermissionGateScreen(onGranted: () -> Unit) {
+  /* READ_MEDIA_IMAGES runtime permission gate */
+}`,
+  },
+  {
+    id: 'vc_filter',
+    path: 'android/app/src/main/java/com/vibeclean/app/domain/usecase/FilterPhotosUseCase.kt',
+    extension: 'ts',
+    sizeBytes: 2890,
+    lineCount: 86,
+    depth: 2,
+    outgoingIds: ['vc_repo', 'vc_kept', 'vc_models'],
+    codePreview: `class FilterPhotosUseCase(private val repo: PhotoRepository, private val kept: KeptPhotosStore) {
+  suspend operator fun invoke(albumId: String?): List<PhotoAsset> = repo.loadPhotos(albumId)
+}`,
+  },
+  {
+    id: 'vc_repo',
+    path: 'android/app/src/main/java/com/vibeclean/app/domain/repository/PhotoRepository.kt',
+    extension: 'ts',
+    sizeBytes: 1480,
+    lineCount: 44,
+    depth: 2,
+    outgoingIds: ['vc_models'],
+    codePreview: `interface PhotoRepository {
+  suspend fun loadPhotos(albumId: String?): List<PhotoAsset>
+  suspend fun deleteBatch(ids: List<Long>)
+}`,
+  },
+  {
+    id: 'vc_mediastore',
+    path: 'android/app/src/main/java/com/vibeclean/app/data/media/MediaStorePhotoRepository.kt',
+    extension: 'ts',
+    sizeBytes: 5180,
+    lineCount: 156,
+    depth: 3,
+    outgoingIds: ['vc_repo', 'vc_models'],
+    codePreview: `class MediaStorePhotoRepository(private val resolver: ContentResolver) : PhotoRepository {
+  override suspend fun loadPhotos(albumId: String?): List<PhotoAsset> = emptyList()
+}`,
+  },
+  {
+    id: 'vc_kept',
+    path: 'android/app/src/main/java/com/vibeclean/app/data/local/KeptPhotosStore.kt',
+    extension: 'ts',
+    sizeBytes: 2110,
+    lineCount: 64,
+    depth: 3,
+    outgoingIds: [],
+    codePreview: `class KeptPhotosStore(private val context: Context) {
+  suspend fun markKept(photoId: Long) { /* local DataStore */ }
+}`,
+  },
+  {
+    id: 'vc_models',
+    path: 'android/app/src/main/java/com/vibeclean/app/domain/model/PhotoModels.kt',
+    extension: 'ts',
+    sizeBytes: 1920,
+    lineCount: 58,
+    depth: 3,
+    outgoingIds: [],
+    codePreview: `data class PhotoAsset(val id: Long, val uri: String, val sizeBytes: Long, val bucketName: String)
+data class PhotoAlbum(val id: String, val name: String, val count: Int)`,
+  },
+  {
+    id: 'vc_theme',
+    path: 'android/app/src/main/java/com/vibeclean/app/presentation/theme/Theme.kt',
+    extension: 'ts',
+    sizeBytes: 1760,
+    lineCount: 52,
+    depth: 3,
+    outgoingIds: [],
+    codePreview: `@Composable fun VibeCleanTheme(content: @Composable () -> Unit) {
+  MaterialTheme(colorScheme = darkColorScheme(), content = content)
+}`,
+  },
+];
+
+const LOCALEIQ_SPECS: RawFileSpec[] = [
+  {
+    id: 'lq_app',
+    path: 'app.py',
+    extension: 'py',
+    sizeBytes: 3120,
+    lineCount: 94,
+    depth: 0,
+    outgoingIds: ['lq_backend_main', 'lq_scorer'],
+    codePreview: `from backend.main import create_app
+from backend.scorer import score_location
+
+app = create_app()
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8000)`,
+  },
+  {
+    id: 'lq_backend_main',
+    path: 'backend/main.py',
+    extension: 'py',
+    sizeBytes: 4860,
+    lineCount: 146,
+    depth: 1,
+    outgoingIds: ['lq_scorer'],
+    codePreview: `from fastapi import FastAPI
+from .scorer import score_location
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="LocaleIQ")
+    return app`,
+  },
+  {
+    id: 'lq_scorer',
+    path: 'backend/scorer.py',
+    extension: 'py',
+    sizeBytes: 6420,
+    lineCount: 192,
+    depth: 2,
+    outgoingIds: [],
+    codePreview: `def score_location(lat: float, lon: float, weights: dict[str, float]) -> dict:
+    walk_score = min(100.0, max(0.0, 72.5))
+    return {"overall": walk_score, "breakdown": weights}`,
+  },
+  {
+    id: 'lq_test_api',
+    path: 'backend/test_api.py',
+    extension: 'py',
+    sizeBytes: 2740,
+    lineCount: 82,
+    depth: 2,
+    outgoingIds: ['lq_backend_main'],
+    codePreview: `from .main import create_app
+
+def test_health_endpoint():
+    app = create_app()
+    assert app.title == "LocaleIQ"`,
+  },
+  {
+    id: 'lq_test_scorer',
+    path: 'backend/test_scorer.py',
+    extension: 'py',
+    sizeBytes: 2980,
+    lineCount: 90,
+    depth: 3,
+    outgoingIds: ['lq_scorer'],
+    codePreview: `from .scorer import score_location
+
+def test_score_bounds():
+    res = score_location(18.5204, 73.8567, {"transit": 0.4})
+    assert 0.0 <= res["overall"] <= 100.0`,
+  },
+  {
+    id: 'lq_fe_html',
+    path: 'frontend/index.html',
+    extension: 'js',
+    sizeBytes: 2150,
+    lineCount: 64,
+    depth: 1,
+    outgoingIds: ['lq_fe_js'],
+    codePreview: `<!doctype html>
+<html lang="en">
+  <head><title>LocaleIQ</title></head>
+  <body><div id="map"></div><script src="./app.js"></script></body>
+</html>`,
+  },
+  {
+    id: 'lq_fe_js',
+    path: 'frontend/app.js',
+    extension: 'js',
+    sizeBytes: 4210,
+    lineCount: 128,
+    depth: 2,
+    outgoingIds: ['lq_backend_main'],
+    codePreview: `export async function evaluateLocale(lat, lon) {
+  const res = await fetch('/api/score', { method: 'POST', body: JSON.stringify({ lat, lon }) });
+  return res.json();
+}`,
+  },
+];
+
 export const SAMPLE_REPOS: Record<string, RepoDataset> = {
-  'three.js': {
-    id: 'three.js',
-    label: 'three.js',
+  kanapath: {
+    id: 'kanapath',
+    label: 'kanapath',
     branch: 'main',
-    files: hydrateRepoFiles(THREEJS_CLEAN_SPECS, 0.0),
+    files: hydrateRepoFiles(KANAPATH_SPECS, 0.0),
   },
-  express: {
-    id: 'express',
-    label: 'express',
+  vibeclean: {
+    id: 'vibeclean',
+    label: 'vibeclean',
     branch: 'main',
-    files: hydrateRepoFiles(EXPRESS_CLEAN_SPECS, 0.8),
+    files: hydrateRepoFiles(VIBECLEAN_SPECS, 0.8),
   },
-  'syllabus-explainer': {
-    id: 'syllabus-explainer',
-    label: 'syllabus-explainer',
-    branch: 'main',
-    files: hydrateRepoFiles(SYLLABUS_CLEAN_SPECS, 1.5),
+  localeiq: {
+    id: 'localeiq',
+    label: 'localeiq',
+    branch: 'master',
+    files: hydrateRepoFiles(LOCALEIQ_SPECS, 1.5),
   },
 };
 
@@ -2012,7 +2451,7 @@ export function buildDatasetFromIngestedRepo(
       radius: 0.6,
       depth: 0,
     };
-    const previewLines = file.content.split(/\r\n|\r|\n/).slice(0, 120).join('\n');
+    const previewLines = file.content.split(/\r\n|\r|\n/).slice(0, 300).join('\n');
 
     return {
       id: file.path,
@@ -2043,7 +2482,7 @@ export function buildDatasetFromIngestedRepo(
 export function buildCustomRepoDataset(repoName: string, droppedPaths?: string[]): RepoDataset {
   // Choose base graph topology deterministically from repoName hash
   const hash = Array.from(repoName).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-  const baseKeys = ['three.js', 'express', 'syllabus-explainer'];
+  const baseKeys = ['kanapath', 'vibeclean', 'localeiq'];
   const baseKey = baseKeys[hash % baseKeys.length];
   const baseDataset = SAMPLE_REPOS[baseKey];
 

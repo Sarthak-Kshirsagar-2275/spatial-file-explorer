@@ -70,5 +70,6 @@ export interface AppState {
   nodeScale: number;
   edgeOpacity: number;
   isIngesting: boolean;
+  ingestionProgress: string | null;
   ingestionError: string | null;
 }

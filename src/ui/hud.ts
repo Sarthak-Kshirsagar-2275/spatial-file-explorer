@@ -40,6 +40,7 @@ export class ExplorerHud {
   private landingOverlay!: HTMLElement;
   private urlInput!: HTMLInputElement;
   private folderInput!: HTMLInputElement;
+  private folderPickBtn!: HTMLButtonElement;
   private dropZonePill!: HTMLElement;
   private repoSubmitBtn!: HTMLButtonElement;
   private ingestionStatusEl!: HTMLElement;
@@ -162,19 +163,19 @@ export class ExplorerHud {
             </button>
           </div>
 
-          <p id="ingestion-status" class="hidden mt-3 text-xs text-rose-400 font-mono-code max-w-md"></p>
+          <p id="ingestion-status" class="hidden mt-3 text-xs font-mono-code max-w-md min-h-[1rem]"></p>
 
           <!-- Sample Repo Quick Chips -->
           <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs">
             <span class="text-[#71717A] mr-1">Try a sample repo</span>
-            <button data-sample-repo="three.js" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
-              three.js
+            <button data-sample-repo="kanapath" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
+              kanapath
             </button>
-            <button data-sample-repo="express" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
-              express
+            <button data-sample-repo="vibeclean" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
+              vibeclean
             </button>
-            <button data-sample-repo="syllabus-explainer" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
-              syllabus-explainer
+            <button data-sample-repo="localeiq" type="button" class="sample-chip hud-surface hover:border-white/25 hover:text-[#F4F4F5] text-[#A1A1AA] font-mono-code px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap">
+              localeiq
             </button>
           </div>
         </div>
@@ -194,7 +195,7 @@ export class ExplorerHud {
               <path d="M19 12H5"></path>
               <path d="m12 19-7-7 7-7"></path>
             </svg>
-            <span id="breadcrumb-repo" class="font-mono-code font-medium text-[#F4F4F5]">three.js</span>
+            <span id="breadcrumb-repo" class="font-mono-code font-medium text-[#F4F4F5]">kanapath</span>
           </button>
           <span class="text-[#52525B] px-0.5" aria-hidden="true">/</span>
           <span id="breadcrumb-branch" class="font-mono-code text-[#A1A1AA]">main</span>
@@ -440,6 +441,7 @@ export class ExplorerHud {
     this.landingOverlay = this.root.querySelector('#landing-overlay')!;
     this.urlInput = this.root.querySelector('#repo-url-input')!;
     this.folderInput = this.root.querySelector('#folder-input')!;
+    this.folderPickBtn = this.root.querySelector('#folder-pick-btn')!;
     this.dropZonePill = this.root.querySelector('#drop-zone-pill')!;
     this.repoSubmitBtn = this.root.querySelector('#repo-submit-btn')!;
     this.ingestionStatusEl = this.root.querySelector('#ingestion-status')!;
@@ -519,8 +521,9 @@ export class ExplorerHud {
     });
 
     // State A: Folder picker button + Drag/Drop support
-    this.root.querySelector('#folder-pick-btn')?.addEventListener('click', () => {
+    this.folderPickBtn.addEventListener('click', () => {
       if (this.state.isIngesting) return;
+      this.callbacks.onClearIngestionError?.();
       this.folderInput.click();
     });
 
@@ -544,6 +547,7 @@ export class ExplorerHud {
       e.preventDefault();
       this.dropZonePill.classList.remove('border-white/35');
       if (this.state.isIngesting || !e.dataTransfer) return;
+      this.callbacks.onClearIngestionError?.();
       void this.callbacks.onDropLocalItems(e.dataTransfer);
     });
 
@@ -684,14 +688,21 @@ export class ExplorerHud {
 
     // Ingestion loading & error feedback in State A
     this.repoSubmitBtn.disabled = this.state.isIngesting;
+    this.urlInput.disabled = this.state.isIngesting;
+    this.folderPickBtn.disabled = this.state.isIngesting;
     this.repoSubmitBtn.textContent = this.state.isIngesting ? 'Loading…' : 'Explore';
     this.repoSubmitBtn.classList.toggle('opacity-60', this.state.isIngesting);
-    if (this.state.ingestionError) {
+    this.repoSubmitBtn.classList.toggle('cursor-not-allowed', this.state.isIngesting);
+
+    if (this.state.isIngesting) {
+      this.ingestionStatusEl.textContent = this.state.ingestionProgress || 'Loading…';
+      this.ingestionStatusEl.className = 'mt-3 text-xs font-mono-code max-w-md min-h-[1rem] text-[#A1A1AA]';
+    } else if (this.state.ingestionError) {
       this.ingestionStatusEl.textContent = this.state.ingestionError;
-      this.ingestionStatusEl.classList.remove('hidden');
+      this.ingestionStatusEl.className = 'mt-3 text-xs font-mono-code max-w-md min-h-[1rem] text-rose-400/90';
     } else {
       this.ingestionStatusEl.textContent = '';
-      this.ingestionStatusEl.classList.add('hidden');
+      this.ingestionStatusEl.className = 'hidden mt-3 text-xs font-mono-code max-w-md min-h-[1rem]';
     }
 
     // Breadcrumb
@@ -719,6 +730,9 @@ export class ExplorerHud {
     }
 
     // Inspector Drawer
+    if (!this.state.selectedNodeId) {
+      this.activeDrawerTab = 'connections';
+    }
     this.syncDrawer();
   }
 
@@ -781,10 +795,21 @@ export class ExplorerHud {
       });
     };
 
-    renderNeighborList(this.outgoingListEl, node.outgoingIds, 'No outgoing imports (leaf module)');
-    renderNeighborList(this.incomingListEl, node.incomingIds, 'No incoming dependents (root entrypoint)');
+    renderNeighborList(this.outgoingListEl, node.outgoingIds, 'No internal imports');
+    renderNeighborList(this.incomingListEl, node.incomingIds, 'No dependents found');
 
-    this.codeContentEl.innerHTML = renderHighlightedCode(node.codePreview, node.extension);
+    const MAX_PREVIEW_LINES = 300;
+    const rawLines = node.codePreview.split(/\r\n|\r|\n/);
+    const isTruncated = rawLines.length > MAX_PREVIEW_LINES || node.lineCount > MAX_PREVIEW_LINES;
+    const displayCode =
+      rawLines.length > MAX_PREVIEW_LINES
+        ? rawLines.slice(0, MAX_PREVIEW_LINES).join('\n')
+        : node.codePreview;
+
+    const highlightedHtml = renderHighlightedCode(displayCode, node.extension);
+    this.codeContentEl.innerHTML = isTruncated
+      ? `${highlightedHtml}<div class="mt-3 pt-2.5 border-t border-white/[0.06] text-[11px] font-mono-code text-[#71717A]">Truncated for performance — showing first 300 lines</div>`
+      : highlightedHtml;
     this.syncDrawerTabs();
   }
 

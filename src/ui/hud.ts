@@ -40,6 +40,7 @@ export class ExplorerHud {
   private landingOverlay!: HTMLElement;
   private urlInput!: HTMLInputElement;
   private folderInput!: HTMLInputElement;
+  private folderPickBtn!: HTMLButtonElement;
   private dropZonePill!: HTMLElement;
   private repoSubmitBtn!: HTMLButtonElement;
   private ingestionStatusEl!: HTMLElement;
@@ -162,7 +163,7 @@ export class ExplorerHud {
             </button>
           </div>
 
-          <p id="ingestion-status" class="hidden mt-3 text-xs text-rose-400 font-mono-code max-w-md"></p>
+          <p id="ingestion-status" class="hidden mt-3 text-xs font-mono-code max-w-md min-h-[1rem]"></p>
 
           <!-- Sample Repo Quick Chips -->
           <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs">
@@ -440,6 +441,7 @@ export class ExplorerHud {
     this.landingOverlay = this.root.querySelector('#landing-overlay')!;
     this.urlInput = this.root.querySelector('#repo-url-input')!;
     this.folderInput = this.root.querySelector('#folder-input')!;
+    this.folderPickBtn = this.root.querySelector('#folder-pick-btn')!;
     this.dropZonePill = this.root.querySelector('#drop-zone-pill')!;
     this.repoSubmitBtn = this.root.querySelector('#repo-submit-btn')!;
     this.ingestionStatusEl = this.root.querySelector('#ingestion-status')!;
@@ -684,14 +686,21 @@ export class ExplorerHud {
 
     // Ingestion loading & error feedback in State A
     this.repoSubmitBtn.disabled = this.state.isIngesting;
+    this.urlInput.disabled = this.state.isIngesting;
+    this.folderPickBtn.disabled = this.state.isIngesting;
     this.repoSubmitBtn.textContent = this.state.isIngesting ? 'Loading…' : 'Explore';
     this.repoSubmitBtn.classList.toggle('opacity-60', this.state.isIngesting);
-    if (this.state.ingestionError) {
+    this.repoSubmitBtn.classList.toggle('cursor-not-allowed', this.state.isIngesting);
+
+    if (this.state.isIngesting) {
+      this.ingestionStatusEl.textContent = this.state.ingestionProgress || 'Loading…';
+      this.ingestionStatusEl.className = 'mt-3 text-xs font-mono-code max-w-md min-h-[1rem] text-[#A1A1AA]';
+    } else if (this.state.ingestionError) {
       this.ingestionStatusEl.textContent = this.state.ingestionError;
-      this.ingestionStatusEl.classList.remove('hidden');
+      this.ingestionStatusEl.className = 'mt-3 text-xs font-mono-code max-w-md min-h-[1rem] text-rose-400/90';
     } else {
       this.ingestionStatusEl.textContent = '';
-      this.ingestionStatusEl.classList.add('hidden');
+      this.ingestionStatusEl.className = 'hidden mt-3 text-xs font-mono-code max-w-md min-h-[1rem]';
     }
 
     // Breadcrumb

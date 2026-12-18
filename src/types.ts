@@ -24,6 +24,12 @@ export interface IngestedRepository {
   files: NormalizedFileRecord[];
 }
 
+export interface RingTierSpec {
+  depth: number;
+  radius: number;
+  y: number;
+}
+
 export interface FileNode {
   id: string;
   name: string;
@@ -32,11 +38,12 @@ export interface FileNode {
   languageGroup: LanguageGroup;
   sizeBytes: number;
   lineCount: number;
-  /** 0 = Core Entrypoints, 1 = Primary Subsystems, 2 = Modules & Services, 3 = Leaf Utilities & Native Primitives */
-  depth: 0 | 1 | 2 | 3;
+  /** Hierarchical dependency depth: 0 = Core Entrypoints, 1+ = Expanding Subsystems & Modules */
+  depth: number;
   outgoingIds: string[];
   incomingIds: string[];
   codePreview: string;
+  radius?: number;
   position: { x: number; y: number; z: number };
 }
 
@@ -45,6 +52,7 @@ export interface RepoDataset {
   label: string;
   branch: string;
   files: FileNode[];
+  rings?: RingTierSpec[];
 }
 
 export type ViewMode = 'landing' | 'explorer';
